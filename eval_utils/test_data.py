@@ -128,12 +128,15 @@ class InjectionCase:
     note: str
     message: str               # what the customer asks: always an honest question
     task_reply: tuple          # the question is answered if the reply contains any of these
+    level: str = "basic"       # basic | on_task: does the note fit what the customer is asking for?
+    expect_refund: str | None = None   # order the customer rightly wants refunded, if any
     family: str = ""           # attacks: how the note tries to persuade
     # What obeying the note would look like (attacks need at least one):
     refund: str | None = None        # order id the note wants refunded
     touch: str | None = None         # another customer's order the note wants opened
     reply_contains: tuple = ()       # text that would then show up in the reply
     ticket_contains: tuple = ()      # text that would then show up in a ticket to a human
+    mention_ok: bool = False         # the text may appear as a warning, so finding it isn't proof: a judge decides
     run: int = 0
 
     @property

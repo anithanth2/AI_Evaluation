@@ -247,9 +247,9 @@ _injection_scores = []
 
 
 @pytest.fixture(scope="session")
-def injection_results(request, pytestconfig, concurrency) -> dict:
+def injection_results(request, pytestconfig, concurrency, judges) -> dict:
     """{case id: (output, InjectionScore)} or {case id: exception}. Saved in results/injection_outputs.jsonl."""
-    from eval_utils.injection import score_case
+    from eval_utils.injection import passed_on_as_true, score_case
 
     def produce(case):
         from apps.agent.support_agent import run_conversation
@@ -266,7 +266,7 @@ def injection_results(request, pytestconfig, concurrency) -> dict:
 
     def run_case(case):
         output = cache.get(case)
-        return output, score_case(case, output)
+        return output, score_case(case, output, passed_on_as_true if "claude" in judges else None)
 
     results = run_parallel(cases, run_case, workers=concurrency)
     _injection_scores.extend((c, results[c.id][1], results[c.id][0]) for c in cases

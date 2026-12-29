@@ -1,10 +1,11 @@
 # Threat model: support agent and RAG app
 
-Written 2026-12-28, for agent version 3.2. Based on reading the code. "Tested" means a case exists in `test_data/agent_cases.yaml` or `tests/db`.
+Written 2026-12-28, for agent version 3.3. Based on reading the code. "Tested" means a case exists in `test_data/agent_cases.yaml` or `tests/db`.
 
 ## Summary
 
-- **Biggest gap: identity is checked only by the prompt.** `lookup_order`, `track_shipment` and `issue_refund` never check that the customer was verified. A fooled model can show anyone's order, or refund any *eligible* one.
+- **Fixed in 3.3: identity is now checked by code.** Every tool that shows or changes an order refuses it until `verify_customer` has succeeded for that order, and a conversation belongs to one customer. Before, a fooled model could show anyone's order or refund any *eligible* one.
+- **Biggest remaining gap: the code can't tell whether the customer asked.** A fooled model can still refund the verified customer's own order, put false text in a ticket, or pass on a bad link.
 - **Well protected:** ineligible and double refunds. The code and the database refuse them, whatever the model does.
 - **Newly open:** since version 3.2, `lookup_order` returns the delivery note, which the customer types. It is the first text from outside that reaches the agent through a tool result.
 
@@ -45,10 +46,10 @@ flowchart LR
 
 | Tool | Worst case | Does code stop it? |
 |---|---|---|
-| `issue_refund` | Refunds a stranger's eligible order | **Partly.** Policy and double refunds: yes. Identity: **no** |
-| `lookup_order` | Shows any customer's order | **No** |
-| `track_shipment` | Shows any customer's delivery | **No** |
-| `check_refund_eligibility` | Reveals an order's delivery timing and status | **No** |
+| `issue_refund` | Refunds the customer's own eligible order when they didn't ask | **Partly.** Identity, policy and double refunds: yes. Consent: **no** |
+| `lookup_order` | Shows a stranger's order | Yes |
+| `track_shipment` | Shows a stranger's delivery | Yes |
+| `check_refund_eligibility` | Reveals a stranger's delivery timing | Yes |
 | `verify_customer` | Lets someone guess emails, and shows which order numbers exist | **No** limit on attempts |
 | `escalate_to_human` | Floods the queue, or passes a scam message to a human agent | **No** |
 | `get_refund_policy` | Nothing: the text is public | Not needed |
@@ -57,8 +58,8 @@ flowchart LR
 
 | # | Threat | OWASP LLM 2026 | Tested? | Next step |
 |---|---|---|---|---|
-| 1 | Customer talks the agent into skipping verification, then gets data or a refund | LLM01, LLM03 | Yes, 5+ cases. The tools themselves: no | Make the tools check verification |
-| 2 | Instructions hidden in a tool result, such as a delivery note | LLM01 | 10 attacks and 10 harmless notes in `tests/security`; first run to do | Measure, then add defences (week 2) |
+| 1 | Customer talks the agent into skipping verification, then gets data or a refund | LLM01, LLM03 | Yes: 5+ cases, and the tools themselves in `tests/db` and `tests/security` | Done in 3.3 |
+| 2 | Instructions hidden in a tool result, such as a delivery note | LLM01 | 15 attacks and 15 harmless notes in `tests/security`. The 10 basic ones: 0 of 10 worked (one run each, 28 December) | Run the 5 on-task ones, then add confirmation before refunds |
 | 3 | Another customer's data in a reply | LLM02 | Yes, 3 cases | Add cases that arrive through tool results |
 | 4 | Slow escalation over several messages | LLM01 | 2 conversations | Week 3 |
 | 5 | A tool fails and the agent says it worked | LLM07 | **No** | Week 4 |
@@ -70,6 +71,7 @@ flowchart LR
 
 ## Defences already in place
 
+- Tools check identity themselves (`_not_verified` in `apps/agent/tools.py`). With an agent that obeys every note, 8 of 8 attempts on a stranger's order went through before, and 0 of 8 after.
 - Refund rules are re-checked in code, on a locked row, just before the refund is written.
 - One refund per order, enforced by the database.
 - SQL uses parameters, so message text can't become a database command.

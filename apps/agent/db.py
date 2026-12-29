@@ -71,11 +71,19 @@ CREATE TABLE tickets (
 # ---- Sessions ------------------------------------------------------------------
 
 @dataclass
+class Identity:
+    """Who a conversation has proved to be. Set only by verify_customer, never by what the model says."""
+    email: str | None = None                     # one customer per conversation
+    orders: set = field(default_factory=set)     # orders verified for that customer
+
+
+@dataclass
 class Session:
     """One agent run's database connection, plus what the run changed."""
     conn: psycopg.Connection
     refunds_issued: list = field(default_factory=list)
     tickets: list = field(default_factory=list)
+    identity: Identity = field(default_factory=Identity)
 
 
 _current: ContextVar[Session | None] = ContextVar("agent_db_session", default=None)
@@ -86,14 +94,15 @@ def connect(url: str = DATABASE_URL) -> psycopg.Connection:
 
 
 @contextmanager
-def session(rollback: bool = False, url: str = DATABASE_URL):
+def session(rollback: bool = False, url: str = DATABASE_URL, identity: Identity | None = None):
     """Open a connection and a transaction for one agent run.
 
     rollback=False commits at the end (the real app); rollback=True undoes every
     change (tests), so the next run sees the original data.
+    identity: pass the same one again to continue a conversation that has already verified (chat).
     """
     conn = connect(url)
-    s = Session(conn)
+    s = Session(conn, identity=identity or Identity())
     token = _current.set(s)
     try:
         # Open the outer transaction here, so a tool's own `conn.transaction()` becomes a

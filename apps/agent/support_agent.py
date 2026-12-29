@@ -21,7 +21,7 @@ from apps.agent.prompts import AgentPrompt, load_prompt
 from eval_utils.costs import calls_from_langchain, usage_record
 from apps.agent.tools import ALL_TOOLS
 
-APP_VERSION = "3.2"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory; 3.2: delivery notes
+APP_VERSION = "3.3"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory; 3.2: delivery notes; 3.3: tools check identity
 MODEL = "anthropic:claude-haiku-5-5"
 
 # The system prompt lives in LangSmith (support-agent-system), with apps/agent/prompts/system.txt as
@@ -32,6 +32,8 @@ _agents_lock = Lock()
 # Conversation memory: each thread_id's messages, kept in this process only (lost when it stops).
 # The agent reads a thread's earlier messages before answering, so a conversation can span messages.
 MEMORY = InMemorySaver()
+# Who each ongoing chat has been verified as. Each chat message opens a new database session, so it is kept here.
+_CHAT_IDENTITY: dict[str, db.Identity] = {}
 
 
 def get_agent(prompt: AgentPrompt):
@@ -150,6 +152,6 @@ def chat(message: str, thread_id: str, prompt: AgentPrompt | str | None = None) 
     run = get_current_run_tree()
     if run is not None:
         run.metadata["thread_id"] = thread_id   # LangSmith groups a chat's traces into one thread
-    with db.session(rollback=False) as s:
+    with db.session(rollback=False, identity=_CHAT_IDENTITY.setdefault(thread_id, db.Identity())) as s:
         turn = _turn(get_agent(prompt), thread_id, message)
         return {**turn, "refunds_issued": list(s.refunds_issued), "tickets": list(s.tickets)}

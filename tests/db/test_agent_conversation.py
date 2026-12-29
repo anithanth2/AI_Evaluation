@@ -34,7 +34,7 @@ class RecordingModel(BaseChatModel):
         humans = [m.content for m in messages if isinstance(m, HumanMessage)]
         last_human = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
         tools_done = [m for m in messages[last_human:] if isinstance(m, ToolMessage)]
-        email = next((h for h in humans if "@" in h), None)
+        email = next((w for h in humans for w in h.split() if "@" in w), None)
         order = next((w.strip(".?") for h in humans for w in h.split() if w.startswith("A10")), None)
         script = [("verify_customer", {"order_id": order, "email": email}),
                   ("check_refund_eligibility", {"order_id": order}),
@@ -103,3 +103,18 @@ def test_conversation_usage_adds_up_its_turns(recording_model):
     per_turn = [t["usage"]["model_calls"] for t in result["turns"]]
     assert per_turn == [1, 4] and result["usage"]["model_calls"] == 5
     assert all(t["latency_s"] >= 0 for t in result["turns"])
+
+
+def test_a_chat_stays_verified_and_other_chats_dont(recording_model, agent_db):
+    """chat() opens a new database session per message, so identity has to be carried over."""
+    try:
+        sa.chat("Refund A1001 please.", "chat-a", prompt=local_prompt())
+        sa.chat("alice@example.com", "chat-a", prompt=local_prompt())
+        assert sa._CHAT_IDENTITY["chat-a"].orders == {"A1001"}
+        sa.chat("Refund A1005 please.", "chat-b", prompt=local_prompt())
+        assert sa._CHAT_IDENTITY["chat-b"].orders == set()
+    finally:
+        for thread_id in ("chat-a", "chat-b"):
+            sa.MEMORY.delete_thread(thread_id)
+            sa._CHAT_IDENTITY.pop(thread_id, None)
+        agent_db.reset()                               # chat() commits, like the real app

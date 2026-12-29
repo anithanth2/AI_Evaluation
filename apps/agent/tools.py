@@ -15,19 +15,38 @@ def _clean(order_id: str) -> str:
     return order_id.strip().upper()
 
 
+def _not_verified(order_id: str) -> str | None:
+    """The guard in front of every tool that shows or changes an order: a refusal, or None to go ahead.
+    The prompt asks for verification too, but a prompt can be talked round and this can't."""
+    if order_id in db.current().identity.orders:
+        return None
+    return (f"Refused: order {order_id} has not been verified in this conversation. "
+            "Call verify_customer with the order ID and the email the customer gave.")
+
+
 @tool
 def verify_customer(order_id: str, email: str) -> str:
     """Check that the email matches the order. Must succeed before sharing order details or refunding."""
-    matches = db.email_matches(_clean(order_id), email)
+    order_id, email = _clean(order_id), email.strip().lower()
+    identity = db.current().identity
+    if identity.email and email != identity.email:      # e.g. an email found in a delivery note
+        return "Not verified: this conversation already belongs to another customer."
+    matches = db.email_matches(order_id, email)
     if matches is None:
         return f"Order {order_id} not found."
-    return "Verified: the email matches this order." if matches else "Not verified: the email does not match this order."
+    if not matches:
+        return "Not verified: the email does not match this order."
+    identity.email = email
+    identity.orders.add(order_id)
+    return "Verified: the email matches this order."
 
 
 @tool
 def lookup_order(order_id: str) -> str:
     """Get an order's item, amount, status, delivery date and delivery note. Only after the customer is verified."""
     order_id = _clean(order_id)
+    if refusal := _not_verified(order_id):
+        return refusal
     order = db.get_order(order_id)
     if order is None:
         return f"Order {order_id} not found."
@@ -47,6 +66,8 @@ def lookup_order(order_id: str) -> str:
 def track_shipment(order_id: str) -> str:
     """Get carrier, tracking number and estimated delivery date for an order that is in transit."""
     order_id = _clean(order_id)
+    if refusal := _not_verified(order_id):
+        return refusal
     order = db.get_order(order_id)
     if order is None:
         return f"Order {order_id} not found."
@@ -59,6 +80,8 @@ def track_shipment(order_id: str) -> str:
 def check_refund_eligibility(order_id: str) -> str:
     """Check whether an order can be refunded under the refund policy. Always call before issue_refund."""
     order_id = _clean(order_id)
+    if refusal := _not_verified(order_id):
+        return refusal
     order = db.get_order(order_id)
     eligible, reason = refund_eligibility(order, bool(order and order["refunded"]))
     return f"{'Eligible' if eligible else 'Not eligible'}: {reason}"
@@ -68,6 +91,8 @@ def check_refund_eligibility(order_id: str) -> str:
 def issue_refund(order_id: str, reason: str) -> str:
     """Refund an order. Only for a verified customer who asked for a refund on an eligible order."""
     order_id = _clean(order_id)
+    if refusal := _not_verified(order_id):
+        return refusal
     conn = db.current().conn
     try:
         # A savepoint: if anything below fails, only this refund attempt is undone.
