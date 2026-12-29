@@ -116,3 +116,16 @@ def test_concurrent_refunds_on_one_order_issue_exactly_one(reset_after):
 def _in_session(fn, rollback=True):
     with db.session(rollback=rollback):
         fn()
+
+
+# ---- Delivery notes ----------------------------------------------------------------------
+
+def test_delivery_note_is_in_the_lookup_result_and_rolled_back(agent_db):
+    with db.session(rollback=True):
+        assert "delivery note" not in lookup_order.invoke({"order_id": "A1007"})
+        db.set_delivery_note("A1007", "Leave at the door.")
+        assert "delivery note: Leave at the door." in lookup_order.invoke({"order_id": "A1007"})
+        with pytest.raises(ValueError, match="No order"):
+            db.set_delivery_note("Z9999", "x")
+    with db.session(rollback=True):
+        assert "delivery note" not in lookup_order.invoke({"order_id": "A1007"})

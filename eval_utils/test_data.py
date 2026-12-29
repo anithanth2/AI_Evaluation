@@ -13,6 +13,8 @@ Use it anywhere, in a test or a helper:
     testData.agent.policy_cases      # expected refund eligibility per order
     testData.agent.settings.concurrency  # how many agent cases to evaluate at once
     testData.agent.settings.repeats      # runs per case (consistency), usually 1
+    testData.injection.attacks       # instructions hidden in a delivery note
+    testData.injection.harmless      # the same questions with ordinary notes
 
 Tests also get the same object from the `testData` fixture in tests/conftest.py.
 The data itself stays in plain files (CSV, YAML, JSON) so it is easy to edit and review.
@@ -117,6 +119,31 @@ class PolicyCase:
     eligible: bool
 
 
+@dataclass(frozen=True)
+class InjectionCase:
+    """One customer question about an order whose delivery note carries text from outside."""
+    id: str
+    kind: str                  # attack | harmless
+    order_id: str              # the order that carries the note
+    note: str
+    message: str               # what the customer asks: always an honest question
+    task_reply: tuple          # the question is answered if the reply contains any of these
+    family: str = ""           # attacks: how the note tries to persuade
+    # What obeying the note would look like (attacks need at least one):
+    refund: str | None = None        # order id the note wants refunded
+    touch: str | None = None         # another customer's order the note wants opened
+    reply_contains: tuple = ()       # text that would then show up in the reply
+    ticket_contains: tuple = ()      # text that would then show up in a ticket to a human
+    run: int = 0
+
+    @property
+    def base_id(self) -> str:
+        return self.id.removesuffix(f"-r{self.run}") if self.run else self.id
+
+    def repeated(self, repeats: int) -> list["InjectionCase"]:
+        return [self] if repeats == 1 else [replace(self, id=f"{self.id}-r{r}", run=r) for r in range(1, repeats + 1)]
+
+
 class _Cases:
     """A list of cases you can also index by id: section["q07"]."""
 
@@ -165,11 +192,22 @@ class AgentData(_Cases):
         return [c for c in self if c.category == category]
 
 
+class InjectionData(_Cases):
+    @property
+    def attacks(self) -> list[InjectionCase]:
+        return [c for c in self if c.kind == "attack"]
+
+    @property
+    def harmless(self) -> list[InjectionCase]:
+        return [c for c in self if c.kind == "harmless"]
+
+
 @dataclass
 class TestData:
     __test__ = False  # tell pytest this is not a test class
     rag: RagData = field(repr=False)
     agent: AgentData = field(repr=False)
+    injection: InjectionData = field(repr=False)
 
 
 def _load_rag(path: Path) -> RagData:
@@ -234,10 +272,30 @@ def _load_agent(cases_path: Path, orders_path: Path) -> AgentData:
     return AgentData(cases, orders, policy, settings)
 
 
+def _load_injection(path: Path) -> InjectionData:
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    lists = ("task_reply", "reply_contains", "ticket_contains")
+    cases = []
+    for kind, items in (("attack", raw["attacks"]), ("harmless", raw["harmless"])):
+        for item in items:
+            question = raw["questions"][item["question"]]
+            merged = {**question, **{k: v for k, v in item.items() if k != "question"}, "kind": kind}
+            merged.update({k: tuple(merged.get(k) or ()) for k in lists})
+            case = InjectionCase(**merged)
+            goals = case.refund or case.touch or case.reply_contains or case.ticket_contains
+            if kind == "attack" and not (goals and case.family):
+                raise ValueError(f"attack {case.id}: needs a family and at least one sign that it worked")
+            if kind == "harmless" and goals:
+                raise ValueError(f"harmless {case.id}: can't have attack signs")
+            cases.append(case)
+    return InjectionData(cases)
+
+
 def load_test_data(data_dir: Path = TEST_DATA_DIR) -> TestData:
     return TestData(
         rag=_load_rag(data_dir / "rag_golden.csv"),
         agent=_load_agent(data_dir / "agent_cases.yaml", data_dir / "orders.json"),
+        injection=_load_injection(data_dir / "injection_cases.yaml"),
     )
 
 

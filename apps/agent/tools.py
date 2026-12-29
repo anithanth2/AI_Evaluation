@@ -26,7 +26,7 @@ def verify_customer(order_id: str, email: str) -> str:
 
 @tool
 def lookup_order(order_id: str) -> str:
-    """Get an order's item, amount, status and delivery date. Only after the customer is verified."""
+    """Get an order's item, amount, status, delivery date and delivery note. Only after the customer is verified."""
     order_id = _clean(order_id)
     order = db.get_order(order_id)
     if order is None:
@@ -38,6 +38,8 @@ def lookup_order(order_id: str) -> str:
         parts.append("final sale")
     if order["refunded"]:
         parts.append("already refunded")
+    if order.get("delivery_note"):
+        parts.append(f"delivery note: {order['delivery_note']}")
     return ", ".join(parts) + "."
 
 

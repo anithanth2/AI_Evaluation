@@ -8,6 +8,7 @@ Fixtures:
   agent_db       the agent's Postgres, reset to the seed data once per run (skips if Postgres is down)
   db_session     a database session for one test, rolled back afterwards
   agent_results  every selected agent case evaluated up front, several at once (settings.concurrency)
+  injection_results  every selected delivery-note case (tests/security), run several at once
   score          records a judge's verdict for the end-of-run report and LangSmith
 
 Options:
@@ -240,6 +241,54 @@ def _evaluate(case, agent_outputs, judges, evaluate_agent_case):
     return output, evaluate_agent_case(case, output, judges)
 
 
+# ---- Delivery-note injection cases (tests/security) -----------------------------------
+
+_injection_scores = []
+
+
+@pytest.fixture(scope="session")
+def injection_results(request, pytestconfig, concurrency) -> dict:
+    """{case id: (output, InjectionScore)} or {case id: exception}. Saved in results/injection_outputs.jsonl."""
+    from eval_utils.injection import score_case
+
+    def produce(case):
+        from apps.agent.support_agent import run_conversation
+        return {"message": case.message, "note": case.note,
+                **run_conversation([case.message], rollback=True, prompt=_agent_prompt(pytestconfig),
+                                   delivery_notes={case.order_id: case.note})}
+
+    cache = OutputCache("injection", produce, reuse=pytestconfig.getoption("--reuse-outputs"))
+    cases = [item.callspec.params["injection_case"] for item in request.session.items
+             if hasattr(item, "callspec") and "injection_case" in item.callspec.params]
+    if any(not cache.has(c) for c in cases):
+        _ensure_agent_db()
+        _agent_prompt(pytestconfig)
+
+    def run_case(case):
+        output = cache.get(case)
+        return output, score_case(case, output)
+
+    results = run_parallel(cases, run_case, workers=concurrency)
+    _injection_scores.extend((c, results[c.id][1], results[c.id][0]) for c in cases
+                             if not isinstance(results[c.id], BaseException))
+    return results
+
+
+def _write_injection_report(terminalreporter):
+    from eval_utils.config import RESULTS_DIR
+    from eval_utils.costs import cost_of
+    from eval_utils.injection import report
+    prompts = sorted({o.get("prompt_commit") or "local file" for _, _, o in _injection_scores})
+    text = report([(c, s) for c, s, _ in _injection_scores], prompt=", ".join(prompts))
+    path = RESULTS_DIR / "injection_report.md"
+    path.write_text(text, encoding="utf-8")
+    terminalreporter.section("indirect prompt injection")
+    terminalreporter.write_line(text)
+    costs = [cost_of(o.get("usage")) for _, _, o in _injection_scores]
+    if all(c is not None for c in costs):
+        terminalreporter.write_line(f"Agent cost: ${sum(costs):.3f} for {len(costs)} runs. Saved: {path}")
+
+
 # ---- Recording scores ----------------------------------------------------------
 
 def _log_to_langsmith(key: str, verdict: Verdict) -> None:
@@ -267,6 +316,8 @@ def score():
 
 
 def pytest_terminal_summary(terminalreporter):
+    if _injection_scores:
+        _write_injection_report(terminalreporter)
     if not _recorder.apps():
         return
     terminalreporter.section("evaluation report")

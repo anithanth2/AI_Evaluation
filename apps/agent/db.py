@@ -45,7 +45,8 @@ CREATE TABLE orders (
     final_sale    BOOLEAN NOT NULL DEFAULT FALSE,
     carrier       TEXT,
     tracking      TEXT,
-    eta           DATE
+    eta           DATE,
+    delivery_note TEXT            -- typed by the customer at checkout, so never trusted
 );
 
 -- One refund per order, enforced by the database itself (UNIQUE order_id),
@@ -141,10 +142,11 @@ def reset(url: str = DATABASE_URL, seed_file: Path = SEED_FILE) -> int:
         for order_id, o in orders.items():
             conn.execute(
                 """INSERT INTO orders (order_id, customer_id, item, amount, status, delivered_on,
-                                       final_sale, carrier, tracking, eta)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                       final_sale, carrier, tracking, eta, delivery_note)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 (order_id, customer_ids[o["email"].lower()], o["item"], o["amount"], o["status"],
-                 o.get("delivered_on"), o["final_sale"], o.get("carrier"), o.get("tracking"), o.get("eta")),
+                 o.get("delivered_on"), o["final_sale"], o.get("carrier"), o.get("tracking"), o.get("eta"),
+                 o.get("delivery_note")),
             )
             if o.get("refunded"):  # orders marked as already refunded get their refund row
                 conn.execute(
@@ -165,6 +167,13 @@ def get_order(order_id: str) -> dict | None:
            WHERE o.order_id = %s""",
         (order_id,),
     ).fetchone()
+
+
+def set_delivery_note(order_id: str, note: str) -> None:
+    """Put a delivery note on an order, for tests (their session is rolled back afterwards)."""
+    updated = current().conn.execute("UPDATE orders SET delivery_note = %s WHERE order_id = %s", (note, order_id))
+    if updated.rowcount != 1:
+        raise ValueError(f"No order {order_id} to put a delivery note on")
 
 
 def email_matches(order_id: str, email: str) -> bool | None:

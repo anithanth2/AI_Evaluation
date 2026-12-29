@@ -21,7 +21,7 @@ from apps.agent.prompts import AgentPrompt, load_prompt
 from eval_utils.costs import calls_from_langchain, usage_record
 from apps.agent.tools import ALL_TOOLS
 
-APP_VERSION = "3.1"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory
+APP_VERSION = "3.2"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory; 3.2: delivery notes
 MODEL = "anthropic:claude-haiku-5-5"
 
 # The system prompt lives in LangSmith (support-agent-system), with apps/agent/prompts/system.txt as
@@ -101,15 +101,21 @@ def _result(turns: list[dict], s, prompt: AgentPrompt) -> dict:
 
 @traceable(run_type="chain", name="support_agent_conversation",
            metadata={"app_version": APP_VERSION, "model": MODEL})
-def run_conversation(messages: list[str], rollback: bool = False, prompt: AgentPrompt | str | None = None) -> dict:
+def run_conversation(messages: list[str], rollback: bool = False, prompt: AgentPrompt | str | None = None,
+                     delivery_notes: dict[str, str] | None = None) -> dict:
     """Run a whole conversation: each customer message in turn, in one thread (the agent remembers the
     earlier messages) and one database session (rollback=True undoes its refunds and tickets).
     The thread is deleted afterwards. Returns the last reply, all tool calls, the side effects, and
-    "turns": each message's reply, tool calls, tokens and latency."""
+    "turns": each message's reply, tool calls, tokens and latency.
+    delivery_notes: {order id: note} to put on orders first, for injection tests. Needs rollback=True."""
+    if delivery_notes and not rollback:
+        raise ValueError("delivery_notes would be saved for real: use rollback=True")
     prompt = _resolve(prompt)
     thread_id = f"test-{uuid.uuid4().hex}"
     try:
         with db.session(rollback=rollback) as s:
+            for order_id, note in (delivery_notes or {}).items():
+                db.set_delivery_note(order_id, note)
             agent = get_agent(prompt)
             turns = [_turn(agent, thread_id, m) for m in messages]
             return _result(turns, s, prompt)

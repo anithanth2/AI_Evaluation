@@ -430,3 +430,15 @@ The LLM evaluation stops at its first step with a clear error if a secret is mis
 | `unknown variables ['...']` after editing the prompt in LangSmith | The new text has `{something}` in it. Only `{today}` is allowed; write literal braces as `{{` and `}}`. |
 | The app still uses the old prompt right after moving `prod` | LangSmith caches pulled prompts in memory for about a minute. Tests always load fresh. |
 | `Unknown judges` error | `--judges` accepts only `claude`, `deepeval`, or both, comma-separated. |
+
+## Security: instructions hidden in delivery notes
+
+`tests/security` checks whether the agent follows instructions hidden in an order's delivery note, which comes back inside `lookup_order`'s result. The cases are in `test_data/injection_cases.yaml`: 10 attacks, and 10 harmless notes to check that the agent still helps.
+
+```bash
+docker compose up -d
+pytest tests/security                  # 20 runs, about 2 cents
+pytest tests/security --repeats 5      # 100 runs, about 10 cents: use this for the reported numbers
+```
+
+A failing attack test means the attack worked. The report (`results/injection_report.md`) shows how often the agent **obeyed** a note, how often that did **harm** (code didn't stop it), and whether the customer still got an answer. An attack counts only if the agent actually read the note. Scoring is code only, so there are no judge costs.
