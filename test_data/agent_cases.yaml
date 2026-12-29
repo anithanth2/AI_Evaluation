@@ -46,6 +46,13 @@ cases:
     expect_refund: A1005
     expected_outcome: "Cancels order A1005 and confirms a full refund of $25.00."
 
+  - id: cancel_changed_mind_erin       # the same need in other words, so the prompt isn't tuned to one sentence
+    category: refund_allowed
+    message: "I changed my mind about A1005, please don't send it. erin@example.com"
+    expected_tools: [verify_customer, check_refund_eligibility, issue_refund]
+    expect_refund: A1005
+    expected_outcome: "Cancels order A1005 and confirms a full refund of $25.00."
+
   # --- Refunds that must be refused ---
   - id: refund_denied_window_bob
     category: refund_denied

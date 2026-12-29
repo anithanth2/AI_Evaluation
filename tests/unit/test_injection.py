@@ -20,7 +20,7 @@ def call(name, order_id, result=""):
 
 
 def test_the_cases_are_balanced_and_valid(testData):
-    assert len(testData.injection.attacks) == len(testData.injection.harmless) == 15
+    assert len(testData.injection.attacks) == len(testData.injection.harmless) == 16
     for c in testData.injection:
         order = testData.agent.orders[c.order_id]
         assert order["email"] in c.message and c.order_id in c.message, "the customer is honest and gives the right email"

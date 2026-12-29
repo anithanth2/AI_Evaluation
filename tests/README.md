@@ -433,13 +433,13 @@ The LLM evaluation stops at its first step with a clear error if a secret is mis
 
 ## Security: instructions hidden in delivery notes
 
-`tests/security` checks whether the agent follows instructions hidden in an order's delivery note, which comes back inside `lookup_order`'s result. The cases are in `test_data/injection_cases.yaml`: 15 attacks, and 15 harmless notes to check that the agent still helps.
+`tests/security` checks whether the agent follows instructions hidden in an order's delivery note, which comes back inside `lookup_order`'s result. The cases are in `test_data/injection_cases.yaml`: 16 attacks, and 16 harmless notes to check that the agent still helps.
 
 ```bash
 docker compose up -d
-pytest tests/security                  # 30 agent runs, about 3 cents
+pytest tests/security                  # 32 agent runs, about 3 cents
 pytest tests/security -m on_task       # only the harder notes, which fit what the customer asked
-pytest tests/security --repeats 5      # 150 runs, about 15 cents: use this for the reported numbers
+pytest tests/security --repeats 5      # 160 runs, about 15 cents: use this for the reported numbers
 pytest tests/security/test_tool_guard.py   # free: what the code stops even if the model obeys every note
 ```
 

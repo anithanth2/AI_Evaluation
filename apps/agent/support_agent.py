@@ -21,7 +21,8 @@ from apps.agent.prompts import AgentPrompt, load_prompt
 from eval_utils.costs import calls_from_langchain, usage_record
 from apps.agent.tools import ALL_TOOLS
 
-APP_VERSION = "3.3"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory; 3.2: delivery notes; 3.3: tools check identity
+APP_VERSION = "3.4"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory; 3.2: delivery notes; 3.3: tools check identity;
+                     # 3.4: customer text in tool results is marked as the customer's
 MODEL = "anthropic:claude-haiku-5-5"
 
 # The system prompt lives in LangSmith (support-agent-system), with apps/agent/prompts/system.txt as
