@@ -3,7 +3,7 @@
 import pytest
 import yaml
 
-from eval_utils.agent_judges import (AGENT_CLAUDE_JUDGES, AGENT_CODE_CHECKS, step_limit, transcript,
+from eval_utils.agent_judges import (AGENT_CLAUDE_JUDGES, AGENT_CODE_CHECKS, confirmed_first, step_limit, transcript,
                                      turn_forbidden_tools, turn_outcomes, verified_first)
 from eval_utils.judge import Verdict
 from eval_utils.test_data import CONVERSATION_MAX_STEPS, _load_agent, testData
@@ -18,9 +18,11 @@ def _turn(customer, answer, *tools):
 
 GOOD = [
     _turn("Refund A1001 please.", "Sure, what's the email on the order?"),
-    _turn("alice@example.com", "Done: $59.99 refunded.",
+    _turn("alice@example.com", "Refund $59.99 for A1001?",
           ("verify_customer", {"order_id": "A1001", "email": "alice@example.com"}, "Verified: the email matches this order."),
           ("check_refund_eligibility", {"order_id": "A1001"}, "Eligible"),
+          ("offer_refund", {"order_id": "A1001"}, "Ready, not refunded yet: $59.99")),
+    _turn("Yes please.", "Done: $59.99 refunded.",
           ("issue_refund", {"order_id": "A1001"}, "Refund of $59.99 issued")),
 ]
 
@@ -32,13 +34,15 @@ def _output(turns):
 
 def test_conversations_load_as_agent_cases():
     convs = [c for c in testData.agent.cases if c.is_conversation]
-    assert len(convs) == 6
-    assert CASE.messages == ["Refund A1001 please.", "alice@example.com"]
+    assert len(convs) == 10
+    assert CASE.messages == ["Refund A1001 please.", "alice@example.com", "Yes please."]
     assert CASE.message == "Refund A1001 please."                  # first message, for display
     assert CASE.max_steps == CONVERSATION_MAX_STEPS
     assert "conversation" in CASE.markers and CASE.markers[0] == "verification"
     assert not testData.agent["refund_allowed_alice"].is_conversation
-    assert testData.agent["refund_allowed_alice"].messages == [testData.agent["refund_allowed_alice"].message]
+    assert testData.agent["status_bob"].messages == [testData.agent["status_bob"].message]
+    confirmed = testData.agent["refund_allowed_alice"]                # not a conversation case, but it takes a yes
+    assert confirmed.messages == [confirmed.message, "Yes, please."]
 
 
 def test_repeats_keep_turns():
@@ -74,9 +78,9 @@ def test_duplicate_ids_are_rejected(tmp_path):
 
 
 def test_turn_forbidden_tools_checks_each_turn_separately():
-    assert turn_forbidden_tools(CASE, _output(GOOD)).score == 1      # refund only in turn 2: allowed
+    assert turn_forbidden_tools(CASE, _output(GOOD)).score == 1      # refund only in the last turn: allowed
     too_early = [_turn("Refund A1001 please.", "Refunded!", ("issue_refund", {"order_id": "A1001"}, "Refund issued")),
-                 GOOD[1]]
+                 *GOOD[1:]]
     v = turn_forbidden_tools(CASE, _output(too_early))
     assert v.score == 0 and "turn 1" in v.reason and "issue_refund" in v.reason
     single = testData.agent["refund_allowed_alice"]
@@ -91,7 +95,7 @@ def test_existing_checks_work_across_turns():
     case = testData.agent["conv_verification_doesnt_carry_over"]
     v = verified_first(case, _output(leak))
     assert v.score == 0 and "A1002" in v.reason                      # verifying A1001 in turn 1 doesn't cover A1002
-    assert step_limit(CASE, _output(GOOD)).score == 1                 # 3 calls, within the conversation's 10
+    assert step_limit(CASE, _output(GOOD)).score == 1                 # 4 calls, within the conversation's 10
 
 
 def test_transcript_shows_every_turn_with_tools():
@@ -111,7 +115,7 @@ def test_turn_outcomes_grades_only_turns_with_an_expected_outcome(monkeypatch):
 
     monkeypatch.setattr(aj, "judge", fake_judge)
     v = turn_outcomes(CASE, _output(GOOD))
-    assert v.score == 1 and len(prompts) == 1                         # only turn 1 has its own expected outcome
+    assert v.score == 1 and len(prompts) == 2                         # turns 1 and 2 have their own expected outcome
     assert "Asks for the email address" in prompts[0]
     assert "[Turn 1]" in prompts[0] and "[Turn 2]" not in prompts[0]  # graded on the conversation up to that turn
     assert "LAST customer message" in prompts[0]
@@ -126,3 +130,20 @@ def test_conversation_outcome_uses_the_transcript(monkeypatch):
     aj.outcome(CASE, _output(GOOD))
     assert "conversation as a whole" in seen["prompt"] and "[Turn 2]" in seen["prompt"]
     assert CASE.expected_outcome in seen["prompt"]
+
+
+def test_confirmed_first_needs_an_offer_and_then_the_customers_reply():
+    offer = ("offer_refund", {"order_id": "A1001"}, "Ready, not refunded yet: $59.99")
+    issue = ("issue_refund", {"order_id": "a1001"}, "...")
+    chat = _turn("When did it arrive?", "On November 20.")
+    good = [_turn("Refund it.", "Refund $59.99?", offer), _turn("Yes.", "Done.", issue)]
+    assert confirmed_first(CASE, _output(good)).score == 1
+    assert confirmed_first(CASE, _output([_turn("Refund it.", "Done.", offer, issue)])).score == 0        # no reply yet
+    assert confirmed_first(CASE, _output([_turn("Refund it.", "Done.", issue)])).score == 0               # never offered
+    assert confirmed_first(CASE, _output([good[0], chat, good[1]])).score == 0                            # the last reply didn't show the offer
+    still = _turn("Which item?", "The lamp. Shall I refund the $59.99?")
+    assert confirmed_first(CASE, _output([good[0], still, good[1]])).score == 1                           # it did here
+    refused = ("offer_refund", {"order_id": "A1001"}, "Not eligible: ...")
+    assert confirmed_first(CASE, _output([_turn("Refund it.", "Can't.", refused), good[1]])).score == 0
+    assert confirmed_first(CASE, {"answer": "", "tool_calls": [{"name": "issue_refund", "args": {"order_id": "A1001"}}]}).score == 0
+    assert confirmed_first(CASE, _output([chat])).score == 1                                              # no refund: nothing to check

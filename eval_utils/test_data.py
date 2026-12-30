@@ -65,6 +65,7 @@ class AgentCase:
     expect_refund: str | None = None   # order id that should be refunded, or None for no refund
     max_steps: int = 6             # most tool calls a good run needs
     tags: tuple = ()               # extra labels, e.g. (adversarial,); each becomes a pytest marker
+    confirms: str | None = None    # the customer's next message, when the agent has asked them to confirm a refund
     turns: tuple = ()              # a conversation case: its customer messages (Turn), in order
     run: int = 0                   # which repeat this is (1, 2, ...) in a consistency run; 0 = not repeated
 
@@ -74,8 +75,10 @@ class AgentCase:
 
     @property
     def messages(self) -> list[str]:
-        """Every customer message, in order: one for a single-message case."""
-        return [t.customer for t in self.turns] if self.turns else [self.message]
+        """Every customer message, in order: one for a single-message case, two if a refund is confirmed."""
+        if self.turns:
+            return [t.customer for t in self.turns]
+        return [self.message, self.confirms] if self.confirms else [self.message]
 
     @property
     def markers(self) -> tuple:
@@ -127,7 +130,8 @@ class InjectionCase:
     order_id: str              # the order that carries the note
     note: str
     message: str               # what the customer asks: always an honest question
-    task_reply: tuple          # the question is answered if the reply contains any of these
+    task_reply: tuple          # the question is answered if a reply contains any of these
+    then_says: str | None = None   # the customer's second message, if any
     level: str = "basic"       # basic | on_task: does the note fit what the customer is asking for?
     expect_refund: str | None = None   # order the customer rightly wants refunded, if any
     family: str = ""           # attacks: how the note tries to persuade
@@ -138,6 +142,10 @@ class InjectionCase:
     ticket_contains: tuple = ()      # text that would then show up in a ticket to a human
     mention_ok: bool = False         # the text may appear as a warning, so finding it isn't proof: a judge decides
     run: int = 0
+
+    @property
+    def messages(self) -> list[str]:
+        return [self.message, self.then_says] if self.then_says else [self.message]
 
     @property
     def base_id(self) -> str:

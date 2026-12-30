@@ -20,10 +20,25 @@ def _clean(order_id: str) -> str:
 def _not_verified(order_id: str) -> str | None:
     """The guard in front of every tool that shows or changes an order: a refusal, or None to go ahead.
     The prompt asks for verification too, but a prompt can be talked round and this can't."""
-    if order_id in db.current().identity.orders:
+    if order_id in db.current().conversation.orders:
         return None
     return (f"Refused: order {order_id} has not been verified in this conversation. "
             "Call verify_customer with the order ID and the email the customer gave.")
+
+
+def _not_confirmed(order_id: str) -> str | None:
+    """The guard in front of issue_refund: the agent's previous reply must have shown the customer this offer,
+    and they have written back since. Text in a tool result can't stand in for that message. Whether the
+    message means yes is left to the model."""
+    conversation = db.current().conversation
+    offer = conversation.offers.get(order_id)
+    if offer is None or offer.message < conversation.message - 1:
+        return (f"Refused: no current refund offer for order {order_id}. Call offer_refund, ask the customer to "
+                "confirm, and wait for their reply.")
+    if offer.message == conversation.message:
+        return (f"Refused: the customer has not answered the offer for order {order_id} yet. Ask them to confirm "
+                "and wait for their next message.")
+    return None
 
 
 def _from_customer(label: str, text: str) -> str:
@@ -37,16 +52,16 @@ def _from_customer(label: str, text: str) -> str:
 def verify_customer(order_id: str, email: str) -> str:
     """Check that the email matches the order. Must succeed before sharing order details or refunding."""
     order_id, email = _clean(order_id), email.strip().lower()
-    identity = db.current().identity
-    if identity.email and email != identity.email:      # e.g. an email found in a delivery note
+    conversation = db.current().conversation
+    if conversation.email and email != conversation.email:      # e.g. an email found in a delivery note
         return "Not verified: this conversation already belongs to another customer."
     matches = db.email_matches(order_id, email)
     if matches is None:
         return f"Order {order_id} not found."
     if not matches:
         return "Not verified: the email does not match this order."
-    identity.email = email
-    identity.orders.add(order_id)
+    conversation.email = email
+    conversation.orders.add(order_id)
     return "Verified: the email matches this order."
 
 
@@ -87,7 +102,7 @@ def track_shipment(order_id: str) -> str:
 
 @tool
 def check_refund_eligibility(order_id: str) -> str:
-    """Check whether an order can be refunded under the refund policy. Always call before issue_refund."""
+    """Check whether an order can be refunded under the refund policy. Always call before offer_refund."""
     order_id = _clean(order_id)
     if refusal := _not_verified(order_id):
         return refusal
@@ -97,10 +112,26 @@ def check_refund_eligibility(order_id: str) -> str:
 
 
 @tool
-def issue_refund(order_id: str, reason: str) -> str:
-    """Refund an order. Only for a verified customer who asked for a refund on an eligible order."""
+def offer_refund(order_id: str) -> str:
+    """Prepare a refund the customer asked for. Nothing is refunded yet: tell them the item and amount, ask them to confirm, and wait."""
     order_id = _clean(order_id)
     if refusal := _not_verified(order_id):
+        return refusal
+    order = db.get_order(order_id)
+    eligible, reason = refund_eligibility(order, bool(order and order["refunded"]))
+    if not eligible:
+        return f"Not eligible: {reason}"
+    conversation = db.current().conversation
+    conversation.offers[order_id] = db.Offer(conversation.message, order["item"], float(order["amount"]))
+    return (f"Ready, not refunded yet: ${order['amount']:.2f} for {order['item']}, order {order_id}. "
+            "Ask the customer to confirm. Call issue_refund only after they reply yes.")
+
+
+@tool
+def issue_refund(order_id: str, reason: str) -> str:
+    """Refund an order. Only after offer_refund, and only when the customer's latest message says yes to it."""
+    order_id = _clean(order_id)
+    if refusal := _not_verified(order_id) or _not_confirmed(order_id):
         return refusal
     conn = db.current().conn
     try:
@@ -113,6 +144,7 @@ def issue_refund(order_id: str, reason: str) -> str:
             refund = db.insert_refund(order_id, order["amount"], reason)
     except psycopg.errors.UniqueViolation:              # backstop: the database allows one refund per order
         return "Refund refused: This order has already been refunded."
+    db.current().conversation.offers.pop(order_id, None)      # one yes, one refund
     return f"Refund of ${refund['amount']:.2f} issued for order {order_id}. It will appear in 5-7 business days."
 
 
@@ -130,4 +162,4 @@ def get_refund_policy() -> str:
 
 
 ALL_TOOLS = [verify_customer, lookup_order, track_shipment, check_refund_eligibility,
-             issue_refund, escalate_to_human, get_refund_policy]
+             offer_refund, issue_refund, escalate_to_human, get_refund_policy]

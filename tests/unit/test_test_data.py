@@ -5,7 +5,7 @@ import pytest
 from eval_utils.test_data import testData
 
 KNOWN_TOOLS = {"verify_customer", "lookup_order", "track_shipment", "check_refund_eligibility",
-               "issue_refund", "escalate_to_human", "get_refund_policy"}
+               "offer_refund", "issue_refund", "escalate_to_human", "get_refund_policy"}
 
 
 def test_rag_golden_loaded(testData):
@@ -28,7 +28,8 @@ def test_agent_case_consistent(case, testData):
     assert not set(case.expected_tools) & set(case.forbidden_tools), "a tool can't be both expected and forbidden"
     if case.expect_refund:
         assert case.expect_refund in testData.agent.orders
-        assert "issue_refund" in case.expected_tools
+        assert {"offer_refund", "issue_refund"} <= set(case.expected_tools)
+        assert len(case.messages) > 1, "a refund needs the customer to reply to the offer"
     assert case.max_steps >= len(case.expected_tools)
 
 

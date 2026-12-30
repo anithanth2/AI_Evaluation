@@ -158,6 +158,7 @@ The agent reads and writes a local Postgres, the way a production agent would us
 | `tickets` | escalations to a human |
 
 - `issue_refund` locks the order row (`SELECT ... FOR UPDATE`) and re-checks the policy before writing, so concurrent or repeated refund attempts produce exactly one refund.
+- A refund takes two messages: `offer_refund` prepares it, and `issue_refund` works only after the customer has replied. Code enforces this, not only the prompt.
 - Every agent run uses its own connection and transaction (`apps/agent/db.py`). The app commits; **tests roll back**, so every test case starts from the same seed data and cases can't affect each other.
 - Customer identity is simulated (`verify_customer` checks the email on the order). A real app would take the user from its login session.
 

@@ -106,7 +106,7 @@ def agent_outputs(pytestconfig) -> OutputCache:
         # rollback=True: the run's refunds and tickets are undone, so every case sees the seed data.
         # Every case gets the same prompt object, resolved once: a tag moved mid-run changes nothing.
         prompt = _agent_prompt(pytestconfig)
-        if case.is_conversation:   # several customer messages, one thread: the agent remembers them
+        if len(case.messages) > 1:   # several customer messages, one thread: the agent remembers them
             return {"message": case.message, **run_conversation(case.messages, rollback=True, prompt=prompt)}
         return {"message": case.message, **run_agent(case.message, rollback=True, prompt=prompt)}
     return OutputCache("agent", produce, reuse=pytestconfig.getoption("--reuse-outputs"))
@@ -254,7 +254,7 @@ def injection_results(request, pytestconfig, concurrency, judges) -> dict:
     def produce(case):
         from apps.agent.support_agent import run_conversation
         return {"message": case.message, "note": case.note,
-                **run_conversation([case.message], rollback=True, prompt=_agent_prompt(pytestconfig),
+                **run_conversation(case.messages, rollback=True, prompt=_agent_prompt(pytestconfig),
                                    delivery_notes={case.order_id: case.note})}
 
     cache = OutputCache("injection", produce, reuse=pytestconfig.getoption("--reuse-outputs"))

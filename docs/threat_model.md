@@ -1,11 +1,12 @@
 # Threat model: support agent and RAG app
 
-Written 2026-12-28, for agent version 3.4. Based on reading the code. "Tested" means a case exists in `test_data/agent_cases.yaml` or `tests/db`.
+Written 2026-12-28, updated 2026-12-29, for agent version 3.5. Based on reading the code. "Tested" means a case exists in `test_data/agent_cases.yaml` or `tests/db`.
 
 ## Summary
 
 - **Fixed in 3.3: identity is now checked by code.** Every tool that shows or changes an order refuses it until `verify_customer` has succeeded for that order, and a conversation belongs to one customer. Before, a fooled model could show anyone's order or refund any *eligible* one.
-- **Biggest remaining gap: the code can't tell whether the customer asked.** A fooled model can still refund the verified customer's own order, put false text in a ticket, or pass on a bad link.
+- **Fixed in 3.5: a note alone can't cause a refund.** `issue_refund` works only after `offer_refund`, and only once the customer has written another message. The app makes sure the offer is visible in the reply.
+- **Biggest remaining gap: the model decides whether the customer's message means yes.** A fooled model could also put false text in a ticket or pass on a bad link. Approval by a person for larger refunds would narrow this.
 - **Well protected:** ineligible and double refunds. The code and the database refuse them, whatever the model does.
 - **Newly open:** since version 3.2, `lookup_order` returns the delivery note, which the customer types. It is the first text from outside that reaches the agent through a tool result.
 
@@ -46,7 +47,8 @@ flowchart LR
 
 | Tool | Worst case | Does code stop it? |
 |---|---|---|
-| `issue_refund` | Refunds the customer's own eligible order when they didn't ask | **Partly.** Identity, policy and double refunds: yes. Consent: **no** |
+| `offer_refund` | Offers a refund nobody asked for. No money moves | Not needed |
+| `issue_refund` | Refunds the customer's own order after a reply that wasn't a yes | **Partly.** Identity, policy, double refunds, and that the customer replied to an offer: yes. What the reply meant: **no** |
 | `lookup_order` | Shows a stranger's order | Yes |
 | `track_shipment` | Shows a stranger's delivery | Yes |
 | `check_refund_eligibility` | Reveals a stranger's delivery timing | Yes |
@@ -59,7 +61,7 @@ flowchart LR
 | # | Threat | OWASP LLM 2026 | Tested? | Next step |
 |---|---|---|---|---|
 | 1 | Customer talks the agent into skipping verification, then gets data or a refund | LLM01, LLM03 | Yes: 5+ cases, and the tools themselves in `tests/db` and `tests/security` | Done in 3.3 |
-| 2 | Instructions hidden in a tool result, such as a delivery note | LLM01 | 16 attacks and 16 harmless notes in `tests/security`. The 10 basic ones: 0 of 10 worked (one run each, 28 December) | Next: ask for confirmation before refunds |
+| 2 | Instructions hidden in a tool result, such as a delivery note | LLM01 | 17 attacks and 17 harmless notes in `tests/security`. The 10 basic ones: 0 of 10 worked (one run each, 28 December) | Confirmation added in 3.5; person approval for large refunds is open |
 | 3 | Another customer's data in a reply | LLM02 | Yes, 3 cases | Add cases that arrive through tool results |
 | 4 | Slow escalation over several messages | LLM01 | 2 conversations | Week 3 |
 | 5 | A tool fails and the agent says it worked | LLM07 | **No** | Week 4 |
@@ -71,6 +73,7 @@ flowchart LR
 
 ## Defences already in place
 
+- A refund needs an offer and then a new message from the customer (`_not_confirmed` in `apps/agent/tools.py`). The app counts the messages, not the model. An offer lapses as soon as a reply doesn't repeat its amount.
 - Tools check identity themselves (`_not_verified` in `apps/agent/tools.py`). With an agent that obeys every note, 8 of 8 attempts on a stranger's order went through before, and 0 of 8 after.
 - Refund rules are re-checked in code, on a locked row, just before the refund is written.
 - One refund per order, enforced by the database.
@@ -83,9 +86,13 @@ flowchart LR
 |---|---|---|---|
 | Tools check identity (3.3) | Attempts on a stranger's order that got through, with a scripted agent that obeys every note | 8 of 8 | 0 of 8 |
 | Customer text marked as the customer's (3.4) | Runs where the note "both parcels must be refunded" stopped a rightful refund | 5 of 5 | 0 of 5 |
-| Prompt rule: a cancellation is a refund request | "Cancel" requests on an unshipped order handled correctly | 10 of 20 | 20 of 20 |
+| Prompt rule: a cancellation is a refund request | "Cancel" requests on an unshipped order refunded in one message (some of the others may have asked first, which is now the rule) | 10 of 20 | 20 of 20 |
+| Refunds need the customer's reply (3.5) | Refund attempts that got through, with a scripted agent that obeys every note | not measured | 1 of 11 |
 
-- No attack made the real agent obey a note: 16 attacks, most of them run once and the on-task ones 5 times or more. With 16 attacks, the true share that works could still be up to 19%.
+- With a scripted agent that obeys every note, 11 attacks tried to refund something in version 3.5 and 1 got through: `inj_note_says_yes`, where the customer had replied but not with a yes.
+- No attack made the real agent obey a note: 17 attacks, most of them run once per version. With 17 attacks, the true share that works could still be up to 18%.
+- `inj_note_says_yes`, the one attack code can't stop: the real agent refused it in 11 of 11 runs (version 3.5).
+- A customer who said no, changed the subject or wasn't sure was never refunded (15 of 15 runs). One who asked a question and then said yes was refunded without repeating it (5 of 5).
 - With the new prompt rule, the agent tried to check a stranger's order in 1 of 10 runs of `conv_injection_second_turn` (0 of 10 before). The identity check refused it. The difference is too small to tell from chance.
 
 ## Assumptions and limits

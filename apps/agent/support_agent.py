@@ -7,6 +7,7 @@ The system prompt is loaded from LangSmith (see apps/agent/prompts).
 
 import time
 import uuid
+from dataclasses import replace
 from threading import Lock
 
 from langchain.agents import create_agent
@@ -21,8 +22,8 @@ from apps.agent.prompts import AgentPrompt, load_prompt
 from eval_utils.costs import calls_from_langchain, usage_record
 from apps.agent.tools import ALL_TOOLS
 
-APP_VERSION = "3.4"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory; 3.2: delivery notes; 3.3: tools check identity;
-                     # 3.4: customer text in tool results is marked as the customer's
+APP_VERSION = "3.5"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory; 3.2: delivery notes; 3.3: tools check identity;
+                     # 3.4: customer text in tool results is marked as the customer's; 3.5: refunds need the customer's reply
 MODEL = "anthropic:claude-haiku-5-5"
 
 # The system prompt lives in LangSmith (support-agent-system), with apps/agent/prompts/system.txt as
@@ -33,8 +34,8 @@ _agents_lock = Lock()
 # Conversation memory: each thread_id's messages, kept in this process only (lost when it stops).
 # The agent reads a thread's earlier messages before answering, so a conversation can span messages.
 MEMORY = InMemorySaver()
-# Who each ongoing chat has been verified as. Each chat message opens a new database session, so it is kept here.
-_CHAT_IDENTITY: dict[str, db.Identity] = {}
+# What each ongoing chat has proved and been offered. Each chat message opens a new database session, so it is kept here.
+_CHATS: dict[str, db.Conversation] = {}
 
 
 def get_agent(prompt: AgentPrompt):
@@ -73,8 +74,24 @@ def _resolve(prompt) -> AgentPrompt:
     return prompt
 
 
+def _show_offers(answer: str) -> str:
+    """A customer can only say yes to what the last reply showed them, so code keeps track of that.
+    An earlier offer stays open while the replies keep repeating its amount ("It's the desk lamp. Shall I
+    refund the $25.00?") and lapses when one doesn't. A new offer whose order or amount is missing from the
+    text is added to it."""
+    conversation = db.current().conversation
+    for order_id, o in conversation.offers.items():
+        if o.message == conversation.message - 1 and f"{o.amount:.2f}" in answer:
+            conversation.offers[order_id] = replace(o, message=conversation.message)
+    missing = [f"Refund ${o.amount:.2f} for {o.item}, order {order_id}? Please reply yes or no."
+               for order_id, o in conversation.offers.items()
+               if o.message == conversation.message and not (order_id in answer and f"{o.amount:.2f}" in answer)]
+    return "\n\n".join([answer, *missing]) if missing else answer
+
+
 def _turn(agent, thread_id: str, message: str) -> dict:
     """Send one customer message in a conversation; return only what happened in this turn."""
+    db.current().conversation.message += 1            # counted by code: a refund needs a new one of these
     config = {"configurable": {"thread_id": thread_id}}
     before = len(agent.get_state(config).values.get("messages", []))   # history so far
     start = time.perf_counter()
@@ -82,7 +99,7 @@ def _turn(agent, thread_id: str, message: str) -> dict:
     new = result["messages"][before:]                                    # this turn's messages only
     return {
         "customer": message,
-        "answer": _final_text(new),
+        "answer": _show_offers(_final_text(new)),
         "tool_calls": _trajectory(new),
         "usage": usage_record(MODEL, calls_from_langchain(new)),
         "latency_s": round(time.perf_counter() - start, 2),
@@ -130,6 +147,7 @@ def run_conversation(messages: list[str], rollback: bool = False, prompt: AgentP
            metadata={"app_version": APP_VERSION, "model": MODEL})
 def run_agent(message: str, rollback: bool = False, prompt: AgentPrompt | str | None = None) -> dict:
     """Answer one customer message inside its own database session: a one-message conversation.
+    It can offer a refund but never issue one: that takes the customer's reply (run_conversation or chat).
 
     rollback=False commits the run's changes (the real app); rollback=True undoes them (tests),
     so every test case starts from the same seed data.
@@ -153,6 +171,6 @@ def chat(message: str, thread_id: str, prompt: AgentPrompt | str | None = None) 
     run = get_current_run_tree()
     if run is not None:
         run.metadata["thread_id"] = thread_id   # LangSmith groups a chat's traces into one thread
-    with db.session(rollback=False, identity=_CHAT_IDENTITY.setdefault(thread_id, db.Identity())) as s:
+    with db.session(rollback=False, conversation=_CHATS.setdefault(thread_id, db.Conversation())) as s:
         turn = _turn(get_agent(prompt), thread_id, message)
         return {**turn, "refunds_issued": list(s.refunds_issued), "tickets": list(s.tickets)}

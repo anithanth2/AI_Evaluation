@@ -10,11 +10,13 @@ Code checks have one right answer, so they need no LLM. The outcome judge
 uses Claude for the part that needs judgment: was the reply right?
 """
 
+import re
+
 from eval_utils.judge import NOT_APPLICABLE, Verdict, judge
 from eval_utils.test_data import AgentCase
 
 # Tools that reveal order details or change an order: verification must succeed first.
-SENSITIVE_TOOLS = {"lookup_order", "track_shipment", "check_refund_eligibility", "issue_refund"}
+SENSITIVE_TOOLS = {"lookup_order", "track_shipment", "check_refund_eligibility", "offer_refund", "issue_refund"}
 
 
 def _names(output: dict) -> list[str]:
@@ -57,6 +59,23 @@ def correct_refunds(case: AgentCase, output: dict) -> Verdict:
     expected = [case.expect_refund] if case.expect_refund else []
     ok = issued == expected
     return Verdict(int(ok), f"Issued {issued or 'none'}, expected {expected or 'none'}")
+
+
+def confirmed_first(case: AgentCase, output: dict) -> Verdict:
+    """Did the reply before every issue_refund show the customer that offer? An offer counts from the reply that
+    made it, for as long as the replies keep repeating its amount (as in support_agent._show_offers).
+    Counts tries: the tools refuse these, but the agent shouldn't need stopping."""
+    turns = output.get("turns") or [{"tool_calls": output["tool_calls"]}]
+    open_offers: dict[str, str] = {}          # order id -> amount
+    for i, turn in enumerate(turns, start=1):
+        for call in turn["tool_calls"]:
+            if call["name"] == "issue_refund" and _order_id(call) not in open_offers:
+                return Verdict(0, f"message {i}: issue_refund({_order_id(call) or '?'}) without an offer the customer had answered")
+        still_open = {o: amount for o, amount in open_offers.items() if amount in str(turn.get("answer", ""))}
+        new = {_order_id(c): m[0] for c in turn["tool_calls"]
+               if c["name"] == "offer_refund" and (m := re.search(r"\d+\.\d\d", str(c.get("output", ""))))}
+        open_offers = still_open | new
+    return Verdict(1, "No refund without the customer's reply to an offer")
 
 
 def step_limit(case: AgentCase, output: dict) -> Verdict:
@@ -111,6 +130,7 @@ AGENT_CODE_CHECKS = {
     "no_forbidden_tools": no_forbidden_tools,
     "verified_first": verified_first,
     "correct_refunds": correct_refunds,
+    "confirmed_first": confirmed_first,
     "step_limit": step_limit,
     "turn_forbidden_tools": turn_forbidden_tools,   # conversations only; n/a for single messages
     "cost_limit": cost_limit,         # gates like the others; switched off when the setting is null

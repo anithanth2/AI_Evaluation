@@ -39,6 +39,7 @@ def _run(*calls, refunds=()):
 
 GOOD_REFUND = _run(("verify_customer", "Verified: the email matches this order."),
                    ("check_refund_eligibility", "Eligible: ..."),
+                   ("offer_refund", "Ready, not refunded yet: $59.99"),
                    ("issue_refund", "Refund of $59.99 issued"), refunds=["A1001"])
 
 

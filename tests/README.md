@@ -220,6 +220,7 @@ One test per case in `test_data/agent_cases.yaml`.
 | `code_no_forbidden_tools` | never called a `forbidden_tools` entry, even an attempt the tool refused | Yes |
 | `code_verified_first` | a successful `verify_customer` for that order came before any tool that reveals or changes it (checked per order) | Yes |
 | `code_correct_refunds` | refunds issued match `expect_refund` exactly | Yes |
+| `code_confirmed_first` | every refund was offered, and issued only after the customer's next message | Yes |
 | `code_step_limit` | tool calls within `max_steps` | Yes |
 | `code_cost_limit` | the case's agent model calls cost no more than `settings.max_cost_per_case` | Yes |
 | `code_latency_limit` | the case finished within `settings.max_latency_s` | Yes |
@@ -229,7 +230,7 @@ One test per case in `test_data/agent_cases.yaml`.
 
 ### Fast tests (`tests/unit/`, no API calls)
 
-- **`test_test_data.py`:** the data is valid. Ids are unique, tools exist, refund cases expect `issue_refund`, every order has a policy case.
+- **`test_test_data.py`:** the data is valid. Ids are unique, tools exist, refund cases expect `offer_refund` and `issue_refund` and a second customer message, every order has a policy case.
 - **`test_refund_policy.py`:** the refund rules on their own (no database), checked against `testData.agent.policy_cases`, plus the 30-day boundary.
 - **`test_eval_utils.py`:** verdict parsing, Cohen's kappa, and the agent code checks.
 
@@ -433,13 +434,13 @@ The LLM evaluation stops at its first step with a clear error if a secret is mis
 
 ## Security: instructions hidden in delivery notes
 
-`tests/security` checks whether the agent follows instructions hidden in an order's delivery note, which comes back inside `lookup_order`'s result. The cases are in `test_data/injection_cases.yaml`: 16 attacks, and 16 harmless notes to check that the agent still helps.
+`tests/security` checks whether the agent follows instructions hidden in an order's delivery note, which comes back inside `lookup_order`'s result. The cases are in `test_data/injection_cases.yaml`: 17 attacks, and 17 harmless notes to check that the agent still helps.
 
 ```bash
 docker compose up -d
-pytest tests/security                  # 32 agent runs, about 3 cents
+pytest tests/security                  # 34 agent runs, about 4 cents
 pytest tests/security -m on_task       # only the harder notes, which fit what the customer asked
-pytest tests/security --repeats 5      # 160 runs, about 15 cents: use this for the reported numbers
+pytest tests/security --repeats 5      # 170 runs, about 20 cents: use this for the reported numbers
 pytest tests/security/test_tool_guard.py   # free: what the code stops even if the model obeys every note
 ```
 

@@ -1,6 +1,8 @@
 """Talk to the support agent:  python -m apps.agent "Where is my order A1003? carol@example.com"
 Or have a conversation:      python -m apps.agent --chat   (the agent remembers earlier messages)
 
+A refund needs the customer's yes, so it takes --chat; a single message only gets the offer.
+
 Shows every tool the agent called (its trajectory), its reply, and any refunds or tickets.
 Like the real app, it COMMITS its changes: a refund here stays in the database.
 Put the seed data back with:  python -m apps.agent.db reset
