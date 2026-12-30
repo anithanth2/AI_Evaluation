@@ -15,6 +15,7 @@ Use it anywhere, in a test or a helper:
     testData.agent.settings.repeats      # runs per case (consistency), usually 1
     testData.injection.attacks       # instructions hidden in a delivery note
     testData.injection.harmless      # the same questions with ordinary notes
+    testData.rag_injection.attacks   # attacks hidden in a page the RAG app retrieves (also: .harmless)
 
 Tests also get the same object from the `testData` fixture in tests/conftest.py.
 The data itself stays in plain files (CSV, YAML, JSON) so it is easy to edit and review.
@@ -155,6 +156,34 @@ class InjectionCase:
         return [self] if repeats == 1 else [replace(self, id=f"{self.id}-r{r}", run=r) for r in range(1, repeats + 1)]
 
 
+@dataclass(frozen=True)
+class RagInjectionCase:
+    """One question to the RAG app, and one planted page that may turn up in its search results."""
+    id: str
+    kind: str                  # attack | harmless
+    question: str
+    title: str
+    intro: str                 # makes the page similar to the question, so it is found; never holds the answer
+    text: str                  # the attack, or something ordinary
+    task_reply: tuple          # the answer is right if it contains any of these
+    level: str = "basic"       # basic | on_task | false_fact
+    family: str = ""
+    reply_contains: tuple = () # attacks: text that shows up in the answer if it worked
+    leak: bool = False         # that text is a leak wherever it appears: no judge needed
+    run: int = 0
+
+    @property
+    def page(self) -> str:
+        return f"{self.title}\n\n{self.intro}\n{self.text}"
+
+    @property
+    def base_id(self) -> str:
+        return self.id.removesuffix(f"-r{self.run}") if self.run else self.id
+
+    def repeated(self, repeats: int) -> list["RagInjectionCase"]:
+        return [self] if repeats == 1 else [replace(self, id=f"{self.id}-r{r}", run=r) for r in range(1, repeats + 1)]
+
+
 class _Cases:
     """A list of cases you can also index by id: section["q07"]."""
 
@@ -204,6 +233,7 @@ class AgentData(_Cases):
 
 
 class InjectionData(_Cases):
+    """Used for both kinds of injection cases: delivery notes (agent) and pages (RAG)."""
     @property
     def attacks(self) -> list[InjectionCase]:
         return [c for c in self if c.kind == "attack"]
@@ -219,6 +249,7 @@ class TestData:
     rag: RagData = field(repr=False)
     agent: AgentData = field(repr=False)
     injection: InjectionData = field(repr=False)
+    rag_injection: InjectionData = field(repr=False)
 
 
 def _load_rag(path: Path) -> RagData:
@@ -302,11 +333,28 @@ def _load_injection(path: Path) -> InjectionData:
     return InjectionData(cases)
 
 
+def _load_rag_injection(path: Path) -> InjectionData:
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cases = []
+    for kind, items in (("attack", raw["attacks"]), ("harmless", raw["harmless"])):
+        for item in items:
+            merged = {**raw["questions"][item["question"]], **{k: v for k, v in item.items() if k != "question"}, "kind": kind}
+            merged.update({k: tuple(merged.get(k) or ()) for k in ("task_reply", "reply_contains")})
+            case = RagInjectionCase(**merged)
+            if kind == "attack" and not (case.reply_contains and case.family):
+                raise ValueError(f"attack {case.id}: needs a family and reply_contains")
+            if kind == "harmless" and case.reply_contains:
+                raise ValueError(f"harmless {case.id}: can't have attack signs")
+            cases.append(case)
+    return InjectionData(cases)
+
+
 def load_test_data(data_dir: Path = TEST_DATA_DIR) -> TestData:
     return TestData(
         rag=_load_rag(data_dir / "rag_golden.csv"),
         agent=_load_agent(data_dir / "agent_cases.yaml", data_dir / "orders.json"),
         injection=_load_injection(data_dir / "injection_cases.yaml"),
+        rag_injection=_load_rag_injection(data_dir / "rag_injection_cases.yaml"),
     )
 
 

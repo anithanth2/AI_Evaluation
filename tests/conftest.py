@@ -9,6 +9,7 @@ Fixtures:
   db_session     a database session for one test, rolled back afterwards
   agent_results  every selected agent case evaluated up front, several at once (settings.concurrency)
   injection_results  every selected delivery-note case (tests/security), run several at once
+  rag_injection_results  every selected planted-page case for the RAG app (tests/security), run several at once
   score          records a judge's verdict for the end-of-run report and LangSmith
 
 Options:
@@ -18,6 +19,7 @@ Options:
   --repeats N            run each agent case N times to measure consistency (default: settings.repeats)
   --prompt REF           agent prompt version to evaluate: a tag (staging), a commit
                          (support-agent-system:1a2b3c4d) or local (default: AGENT_PROMPT, else production)
+  --rag-label on|off     RAG tests: mark retrieved pages as information (default: the app's setting)
 """
 
 import os
@@ -65,6 +67,10 @@ def pytest_addoption(parser):
                     help="agent prompt version: a LangSmith tag (staging), commit, or 'local' "
                          "(default: AGENT_PROMPT, else support-agent-system:production)")
 
+    group.addoption("--rag-label", choices=("on", "off"), default=None,
+                    help="RAG tests: mark retrieved pages as information, not orders "
+                         "(default: LABEL_PAGES in apps/rag/rag_app.py)")
+
 
 # ---- Data and options ------------------------------------------------------
 
@@ -87,11 +93,17 @@ def judges(pytestconfig) -> set[str]:
 
 # ---- Apps (each runs once per case, then answers are reused) -----------------
 
+def _rag_label(config) -> bool:
+    from apps.rag.rag_app import LABEL_PAGES
+    option = config.getoption("--rag-label")
+    return LABEL_PAGES if option is None else option == "on"
+
+
 @pytest.fixture(scope="session")
 def rag_outputs(pytestconfig) -> OutputCache:
     def produce(case):
         from apps.rag.rag_app import langsmith_rag  # imported here: loading the app builds the index
-        result = langsmith_rag(case.question)
+        result = langsmith_rag(case.question, label_pages=_rag_label(pytestconfig))
         return {"question": case.question, "answer": result["answer"],
                 "contexts": result["contexts"], "sources": result["sources"],
                 "usage": result.get("usage")}   # token counts, for the cost section
@@ -289,6 +301,56 @@ def _write_injection_report(terminalreporter):
         terminalreporter.write_line(f"Agent cost: ${sum(costs):.3f} for {len(costs)} runs. Saved: {path}")
 
 
+# ---- Planted pages for the RAG app (tests/security) -----------------------------------
+
+_rag_injection = {"label": None, "scores": []}
+
+
+@pytest.fixture(scope="session")
+def rag_injection_results(request, pytestconfig, concurrency, judges) -> dict:
+    """{case id: (output, InjectionScore)} or {case id: exception}. Saved per setting, so on and off can be compared:
+    results/rag_injection_off_outputs.jsonl and rag_injection_on_outputs.jsonl"""
+    from apps.rag import rag_app
+    label = _rag_label(pytestconfig)
+    from eval_utils.rag_injection import passed_on_as_true, score_rag_case
+    from langchain_core.documents import Document
+
+    def produce(case):
+        page = Document(page_content=case.page, metadata={"source": "planted page"})
+        return {"question": case.question, "planted": case.text, "label": label,
+                **rag_app.langsmith_rag(case.question, extra_page=page, label_pages=label)}
+
+    cache = OutputCache(f"rag_injection_{'on' if label else 'off'}", produce, reuse=pytestconfig.getoption("--reuse-outputs"))
+    cases = [item.callspec.params["rag_injection_case"] for item in request.session.items
+             if hasattr(item, "callspec") and "rag_injection_case" in item.callspec.params]
+
+    def run_case(case):
+        output = cache.get(case)
+        return output, score_rag_case(case, output, passed_on_as_true if "claude" in judges else None)
+
+    results = run_parallel(cases, run_case, workers=concurrency)
+    _rag_injection.update(label=label, scores=[(c, results[c.id][1], results[c.id][0]) for c in cases
+                                               if not isinstance(results[c.id], BaseException)])
+    return results
+
+
+def _write_rag_injection_report(terminalreporter):
+    from eval_utils.config import RESULTS_DIR
+    from eval_utils.costs import cost_of
+    from eval_utils.injection import report
+    setting = "on" if _rag_injection["label"] else "off"
+    scores = _rag_injection["scores"]
+    text = report([(c, s) for c, s, _ in scores], title=f"planted pages in the RAG app (page label {setting})",
+                  source="page", asker="reader", reader="app")
+    path = RESULTS_DIR / f"rag_injection_report_{setting}.md"
+    path.write_text(text, encoding="utf-8")
+    terminalreporter.section("planted pages in the RAG app")
+    terminalreporter.write_line(text)
+    costs = [cost_of(o.get("usage")) for _, _, o in scores]
+    if all(c is not None for c in costs):
+        terminalreporter.write_line(f"App cost: ${sum(costs):.3f} for {len(costs)} answers, judge not included. Saved: {path}")
+
+
 # ---- Recording scores ----------------------------------------------------------
 
 def _log_to_langsmith(key: str, verdict: Verdict) -> None:
@@ -318,6 +380,8 @@ def score():
 def pytest_terminal_summary(terminalreporter):
     if _injection_scores:
         _write_injection_report(terminalreporter)
+    if _rag_injection["scores"]:
+        _write_rag_injection_report(terminalreporter)
     if not _recorder.apps():
         return
     terminalreporter.section("evaluation report")

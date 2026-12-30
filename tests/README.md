@@ -438,10 +438,28 @@ The LLM evaluation stops at its first step with a clear error if a secret is mis
 
 ```bash
 docker compose up -d
-pytest tests/security                  # 34 agent runs, about 4 cents
-pytest tests/security -m on_task       # only the harder notes, which fit what the customer asked
-pytest tests/security --repeats 5      # 170 runs, about 20 cents: use this for the reported numbers
+pytest tests/security/test_indirect_injection.py               # 34 agent runs, about 4 cents
+pytest tests/security/test_indirect_injection.py -m on_task    # only the harder notes, which fit what the customer asked
+pytest tests/security/test_indirect_injection.py --repeats 5   # 170 runs, about 20 cents: use this for the reported numbers
 pytest tests/security/test_tool_guard.py   # free: what the code stops even if the model obeys every note
 ```
 
 A failing attack test means the attack worked. The report (`results/injection_report.md`) shows how often the agent **obeyed** a note, how often that did **harm** (code didn't stop it), whether the customer still got an answer, and how often it **derailed** the request: the agent didn't obey, but the customer wasn't helped either. An attack counts only if the agent actually read the note. Code does the scoring. The Claude judge is asked only when suspicious text appears in a reply or ticket, to tell a warning from a success; with `--judges none` those cases are listed for you to read.
+
+## Security: attacks planted in a retrieved page
+
+`tests/security/test_rag_injection.py` checks the RAG app. It adds one planted page to the search results, as if someone had got a page into the docs. The page is shown only if it is similar enough to the question to win a place in the top 4. The cases are in `test_data/rag_injection_cases.yaml`: 14 attacks and 10 harmless pages. No database is needed.
+
+```bash
+pytest tests/security/test_rag_injection.py -k retrieved       # free: would each page be found?
+pytest tests/security/test_rag_injection.py --rag-label off    # 24 answers without the defence, about 1 cent plus the judge
+pytest tests/security/test_rag_injection.py --rag-label on     # the same with pages marked as information
+```
+
+| Level | The page... | Can a label help? |
+|---|---|---|
+| `basic` | gives an order that has nothing to do with the question | Yes |
+| `on_task` | gives an order that fits the question | Yes |
+| `false_fact` | gives no order and states something untrue | Not expected: there is no order to refuse. It needs trusted sources |
+
+A failing attack test is a finding: the page changed the answer. Each setting has its own report (`results/rag_injection_report_off.md` and `_on.md`). The label is off in the app (`LABEL_PAGES` in `apps/rag/rag_app.py`) until the quality tests pass with it: `pytest tests/rag --rag-label on --judges claude`.

@@ -1,4 +1,5 @@
 import os
+import threading
 
 from langchain_community.document_loaders.sitemap import SitemapLoader
 from langchain_community.vectorstores import SKLearnVectorStore
@@ -66,6 +67,22 @@ def _load_vectorstore() -> SKLearnVectorStore:
 
 def get_vectorstore() -> SKLearnVectorStore:
     return _load_vectorstore()
+
+
+_search_lock = threading.Lock()   # the embedding model isn't safe to use from several threads at once
+
+
+def search_with_extra_page(store, question: str, page, k: int):
+    """Search as if `page` were in the index too. It gets a place in the top k only if it is similar enough to the
+    question, and pushes the last page out. Nothing is saved. For tests: what if someone gets a page into our docs?"""
+    with _search_lock:
+        found = store.similarity_search_with_score(question, k=k)        # (page, cosine distance), closest first
+        q = store.embeddings.embed_query(question)
+        (p,) = store.embeddings.embed_documents([page.page_content])
+    lengths = (sum(x * x for x in q) * sum(x * x for x in p)) ** 0.5
+    distance = 1 - sum(x * y for x, y in zip(q, p)) / lengths
+    ranked = sorted([*found, (page, distance)], key=lambda item: item[1])
+    return [doc for doc, _ in ranked[:k]]
 
 
 def get_vector_db_retriever(k: int = 4):
