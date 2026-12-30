@@ -6,7 +6,7 @@ A refund needs the customer's yes, so it takes --chat; a single message only get
 Shows every tool the agent called (its trajectory), its reply, and any refunds or tickets.
 Like the real app, it COMMITS its changes: a refund here stays in the database.
 Put the seed data back with:  python -m apps.agent.db reset
-The prompt version comes from AGENT_PROMPT (default support-agent-system:prod), e.g.
+The prompt version comes from AGENT_PROMPT (default support-agent-system:production), e.g.
     AGENT_PROMPT=staging python -m apps.agent "..."
 """
 

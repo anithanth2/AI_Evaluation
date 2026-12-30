@@ -9,7 +9,7 @@ import pytest
 from langchain_core.load import dumps, loads
 from langchain_core.prompts import ChatPromptTemplate
 
-from apps.agent.prompts import (PROMPT_NAME, AgentPrompt, load_prompt, local_prompt, local_template,
+from apps.agent.prompts import (PROMPT_NAME, AgentPrompt, default_ref, load_prompt, local_prompt, local_template,
                                 normalize_ref)
 
 TODAY = date(2026, 12, 1)
@@ -40,7 +40,7 @@ def test_local_prompt_renders_todays_date():
 
 @pytest.mark.parametrize("ref, expected", [
     ("staging", f"{PROMPT_NAME}:staging"),
-    (f"{PROMPT_NAME}:prod", f"{PROMPT_NAME}:prod"),
+    (f"{PROMPT_NAME}:production", f"{PROMPT_NAME}:production"),
     ("local", "local"),
     ("someone/other-prompt:abc", "someone/other-prompt:abc"),
 ])
@@ -61,8 +61,8 @@ def test_loads_a_tag_from_langsmith_and_records_the_commit():
 
 
 def test_app_falls_back_to_local_copy_when_langsmith_fails():
-    prompt = load_prompt("prod", client=FakeLangSmith(error=ConnectionError("offline")))
-    assert prompt.source == "local" and prompt.ref == f"{PROMPT_NAME}:prod"
+    prompt = load_prompt("production", client=FakeLangSmith(error=ConnectionError("offline")))
+    assert prompt.source == "local" and prompt.ref == f"{PROMPT_NAME}:production"
     assert prompt.text() == local_prompt().text()
 
 
@@ -94,3 +94,21 @@ def test_local_copy_survives_the_langsmith_round_trip():
 def test_local_ref_never_calls_langsmith():
     client = FakeLangSmith()
     assert load_prompt("local", client=client).source == "local" and client.calls == []
+
+
+def test_app_reads_the_tag_the_promote_button_sets(monkeypatch):
+    # LangSmith's Promote > Production sets "production". Any other name here and a release does nothing.
+    monkeypatch.delenv("AGENT_PROMPT", raising=False)
+    assert default_ref() == f"{PROMPT_NAME}:production"
+
+
+def test_pull_never_overwrites_uncommitted_prompt_edits(monkeypatch, tmp_path):
+    from apps.agent.prompts import __main__ as cli
+    mine = tmp_path / "system.txt"
+    mine.write_text("my unsaved edit")
+    monkeypatch.setattr(cli, "LOCAL_FILE", mine)
+    monkeypatch.setattr(cli, "_has_uncommitted_changes", lambda: True)
+    monkeypatch.setattr(cli, "load_prompt", lambda *a, **k: pytest.fail("should stop before loading"))
+    with pytest.raises(SystemExit, match="haven't committed"):
+        cli.pull("production")
+    assert mine.read_text() == "my unsaved edit"

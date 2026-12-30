@@ -94,7 +94,7 @@ The cases cover these behaviours:
 
 The agent's system prompt is managed in LangSmith (`support-agent-system`), so a run evaluates one **prompt version**:
 
-- `pytest tests/agent` evaluates whatever `prod` points to (or `AGENT_PROMPT`).
+- `pytest tests/agent` evaluates whatever `production` points to (or `AGENT_PROMPT`).
 - `pytest tests/agent --prompt staging` evaluates a candidate before it is released.
 - The version is loaded once, fresh, and all cases use that exact commit.
 - The commit appears at the top of `results/agent_report.md` ("Prompt: ..."), in each LangSmith row's outputs (`prompt_commit`) and in each trace's metadata.

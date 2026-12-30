@@ -1,8 +1,8 @@
 """The support agent's system prompt, managed in LangSmith, with a local copy as a fallback.
 
 The prompt lives in LangSmith as `support-agent-system`. Every save there is a new commit,
-and tags such as `prod` and `staging` point at commits. The agent loads the version that
-AGENT_PROMPT names (default: support-agent-system:prod).
+and tags such as `production` and `staging` point at commits. The agent loads the version that
+AGENT_PROMPT names (default: support-agent-system:production).
 
     prompt = load_prompt()                       # AGENT_PROMPT, falling back to system.txt
     prompt = load_prompt("staging")              # a tag (short form of support-agent-system:staging)
@@ -30,7 +30,8 @@ from pathlib import Path
 from langchain_core.prompts import ChatPromptTemplate
 
 PROMPT_NAME = "support-agent-system"
-DEFAULT_TAG = "prod"
+DEFAULT_TAG = "production"                     # the tag LangSmith's "Promote > Production" button sets
+RESERVED_TAGS = {"staging", "production"}      # only Promote can set these; a push can't
 LOCAL_FILE = Path(__file__).with_name("system.txt")
 ALLOWED_VARIABLES = {"today"}
 
@@ -40,7 +41,7 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class AgentPrompt:
     template: ChatPromptTemplate = field(repr=False)
-    ref: str                  # what was asked for, e.g. "support-agent-system:prod"
+    ref: str                  # what was asked for, e.g. "support-agent-system:production"
     commit: str | None        # the LangSmith commit actually used; None for the local file
     source: str               # "langsmith" or "local"
 
@@ -88,7 +89,7 @@ def local_prompt(ref: str = "local") -> AgentPrompt:
 
 def load_prompt(ref: str | None = None, *, strict: bool = False, skip_cache: bool = False,
                 client=None) -> AgentPrompt:
-    """Load the prompt version `ref` names (default: AGENT_PROMPT, else support-agent-system:prod)."""
+    """Load the prompt version `ref` names (default: AGENT_PROMPT, else support-agent-system:production)."""
     ref = normalize_ref(ref or default_ref())
     if ref == "local":
         return local_prompt()

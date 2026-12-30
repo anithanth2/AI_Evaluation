@@ -12,9 +12,9 @@ on:
         options: [agent, rag, both]
         default: agent
       prompt:
-        description: "Agent prompt version: a LangSmith tag (prod, staging), a commit, or local"
+        description: "Agent prompt version: a LangSmith tag (production, staging), a commit, or local"
         type: string
-        default: prod
+        default: production
       markers:
         description: "Agent tests only: run cases with this marker, e.g. adversarial, safety, not adversarial (blank: all)"
         type: string

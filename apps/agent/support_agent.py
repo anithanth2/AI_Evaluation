@@ -27,7 +27,7 @@ APP_VERSION = "3.5"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in
 MODEL = "anthropic:claude-haiku-5-5"
 
 # The system prompt lives in LangSmith (support-agent-system), with apps/agent/prompts/system.txt as
-# the fallback. AGENT_PROMPT chooses the version, e.g. support-agent-system:prod (the default).
+# the fallback. AGENT_PROMPT chooses the version, e.g. support-agent-system:production (the default).
 _agents: dict[str, object] = {}
 _agents_lock = Lock()
 

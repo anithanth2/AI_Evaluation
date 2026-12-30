@@ -1,26 +1,31 @@
 """Manage the agent's prompt in LangSmith.
 
-    python -m apps.agent.prompts push --tag prod     # upload system.txt as a new commit (first time: tag it prod)
-    python -m apps.agent.prompts push --tag staging  # upload a local edit as a candidate
-    python -m apps.agent.prompts show staging        # which commit a tag points to, and its text
-    python -m apps.agent.prompts pull prod           # copy a LangSmith version into system.txt (the fallback)
+    python -m apps.agent.prompts push -m "what changed"  # upload system.txt as a new commit
+    python -m apps.agent.prompts show staging             # which commit a tag points to, and its text
+    python -m apps.agent.prompts show latest              # the newest commit, tagged or not
+    python -m apps.agent.prompts pull production          # copy a LangSmith version INTO system.txt (the fallback)
 
-Day to day you edit the prompt in LangSmith (Prompts > support-agent-system) and move tags there.
-`pull prod` after a release keeps the local fallback in step with production.
+A push changes nothing for customers. To release: push, then in LangSmith open Prompts >
+support-agent-system, pick the commit and Promote it to Staging, test it (pytest tests/agent
+--prompt staging), and Promote it to Production. Then check with `show production`: the app reads
+exactly that tag.
 """
 
 import argparse
+import subprocess
 import sys
 
 from dotenv import load_dotenv
 
-from apps.agent.prompts import LOCAL_FILE, PROMPT_NAME, load_prompt, local_template, normalize_ref
+from apps.agent.prompts import LOCAL_FILE, PROMPT_NAME, RESERVED_TAGS, load_prompt, local_template, normalize_ref
 from eval_utils.config import ROOT
 
 
 def push(tag: str | None, message: str | None) -> None:
     from langsmith import Client
     client = Client()
+    promote = tag if tag in RESERVED_TAGS else None      # LangSmith only lets Promote set these
+    tag = None if promote else tag
     try:
         url = client.push_prompt(
             PROMPT_NAME,
@@ -32,23 +37,35 @@ def push(tag: str | None, message: str | None) -> None:
     except Exception as e:
         if "nothing to commit" in str(e).lower() or "409" in str(e):
             print(f"LangSmith already has this exact text as the latest commit of {PROMPT_NAME}; nothing pushed.")
-            if tag:
-                print(f"To point '{tag}' at it, move the tag in the LangSmith UI.")
+            if promote or tag:
+                print(f"To point '{promote or tag}' at it, use {'Promote' if promote else 'Tag'} in LangSmith.")
             return
         if tag and "tag" in str(e).lower():
             sys.exit(f"Pushed, but couldn't set tag '{tag}' (it may already exist): {e}\n"
                      "Move the tag to the new commit in the LangSmith UI.")
         raise
     print(f"Pushed {PROMPT_NAME}{f' and tagged it {tag}' if tag else ''}:\n  {url}")
+    if promote:
+        print(f"'{promote}' has NOT moved yet. In LangSmith, open this commit, click Promote > {promote.capitalize()}, "
+              f"then check: python -m apps.agent.prompts show {promote}")
 
 
 def show(ref: str) -> None:
+    ref = PROMPT_NAME if ref == "latest" else ref
     prompt = load_prompt(ref, strict=True, skip_cache=True)
     print(f"{normalize_ref(ref)} -> {prompt.version}\n")
     print(prompt.text())
 
 
-def pull(ref: str) -> None:
+def _has_uncommitted_changes() -> bool:
+    result = subprocess.run(["git", "status", "--porcelain", "--", str(LOCAL_FILE)], cwd=ROOT, capture_output=True, text=True)
+    return bool(result.stdout.strip())
+
+
+def pull(ref: str, force: bool = False) -> None:
+    if not force and _has_uncommitted_changes():
+        sys.exit(f"{LOCAL_FILE.name} has changes you haven't committed, and pull would overwrite them. "
+                 "Commit them first, or add --force. (To only look at a version, use show.)")
     prompt = load_prompt(ref, strict=True, skip_cache=True)
     LOCAL_FILE.write_text(prompt.text(), encoding="utf-8")
     print(f"Saved {prompt.version} to {LOCAL_FILE.relative_to(ROOT)}. Commit it with git to update the fallback.")
@@ -60,12 +77,13 @@ def main() -> None:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("push", help="upload system.txt to LangSmith as a new commit")
-    p.add_argument("--tag", help="tag the new commit, e.g. prod (first push) or staging")
+    p.add_argument("--tag", help="your own tag for the new commit, e.g. v7 (staging and production are set with Promote in LangSmith)")
     p.add_argument("-m", "--message", help="commit description shown in LangSmith")
     s = sub.add_parser("show", help="print the version a tag or commit points to")
-    s.add_argument("ref", nargs="?", default="prod")
+    s.add_argument("ref", nargs="?", default="production")
     pl = sub.add_parser("pull", help="save a LangSmith version into system.txt")
-    pl.add_argument("ref", nargs="?", default="prod")
+    pl.add_argument("ref", nargs="?", default="production")
+    pl.add_argument("--force", action="store_true", help="overwrite system.txt even if it has uncommitted changes")
     args = parser.parse_args()
 
     if args.command == "push":
@@ -73,7 +91,7 @@ def main() -> None:
     elif args.command == "show":
         show(args.ref)
     else:
-        pull(args.ref)
+        pull(args.ref, args.force)
 
 
 if __name__ == "__main__":

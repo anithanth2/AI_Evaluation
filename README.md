@@ -120,31 +120,31 @@ Setup and details: [`tests/README.md`](tests/README.md), section 8.
 
 ## The agent's prompt (managed in LangSmith)
 
-The agent's system prompt lives in LangSmith as **`support-agent-system`**, not in the code. Every save in LangSmith is a new commit, and tags point at commits: **`prod`** is what the app uses, **`staging`** is a candidate being evaluated.
+The agent's system prompt lives in LangSmith as **`support-agent-system`**, not in the code. Every save in LangSmith is a new commit, and tags point at commits: **`production`** is what the app uses, **`staging`** is a candidate being evaluated.
 
-- The agent loads the version `AGENT_PROMPT` names (default `support-agent-system:prod`).
+- The agent loads the version `AGENT_PROMPT` names (default `support-agent-system:production`).
 - `apps/agent/prompts/system.txt` is the local copy. The app falls back to it, with a warning, if LangSmith can't be reached, so the agent keeps working.
 - Every answer records the exact prompt commit: in the LangSmith trace metadata, in `results/agent_outputs.jsonl`, and at the top of `results/agent_report.md`.
 - The prompt has one variable, `{today}`. Write any literal brace as `{{` or `}}`. A version that uses another variable is rejected when loaded.
 
-**First time:** upload the local copy and tag it `prod`:
+**First time:** upload the local copy, then in LangSmith open the commit and **Promote** it to Production:
 
 ```bash
-python -m apps.agent.prompts push --tag prod
+python -m apps.agent.prompts push
 ```
 
 **Releasing a prompt change** (evaluation decides, not opinion):
 
 1. Edit the prompt in LangSmith (**Prompts > support-agent-system**, or the Playground) and save. That makes a new commit.
-2. Tag the new commit **`staging`**.
+2. In LangSmith, open the new commit and click **Promote > Staging**.
 3. Evaluate it: `pytest tests/agent --prompt staging`. The prompt is loaded once, fresh, and every case uses that exact commit, even if someone moves a tag during the run. A version named with `--prompt` must load, or the run stops: it never quietly tests another prompt.
-4. In **Datasets & Experiments > support-agent**, compare this experiment with the last `prod` run.
-5. If it's better (and nothing that gates got worse), move the **`prod`** tag to that commit. The app picks it up within about a minute (LangSmith caches pulled prompts in memory) without a code change or deploy.
-6. Keep the fallback in step: `python -m apps.agent.prompts pull prod`, then commit `system.txt` with git.
+4. In **Datasets & Experiments > support-agent**, compare this experiment with the last `production` run.
+5. If it's better (and nothing that gates got worse), click **Promote > Production** on that commit, then check it with `python -m apps.agent.prompts show production`. The app picks it up within about a minute (LangSmith caches pulled prompts in memory) without a code change or deploy.
+6. Keep the fallback in step: `python -m apps.agent.prompts pull production`, then commit `system.txt` with git.
 
-**Rolling back:** move `prod` back to the previous commit.
+**Rolling back:** open the previous commit and Promote it to Production.
 
-Other commands: `python -m apps.agent.prompts show staging` prints which commit a tag points to and its text. `--prompt local` evaluates `system.txt` without calling LangSmith, and `push --tag staging` uploads a local edit as a candidate.
+Other commands: `python -m apps.agent.prompts show staging` prints which commit a tag points to and its text. `--prompt local` evaluates `system.txt` without calling LangSmith, and `push` uploads a local edit as a new commit, ready to Promote to Staging. `pull` overwrites `system.txt`, so use `show` when you only want to look.
 
 ## The agent's database
 

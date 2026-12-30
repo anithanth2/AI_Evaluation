@@ -22,7 +22,7 @@ Written 2026-12-28, updated 2026-12-29, for agent version 3.5. Based on reading 
 ```mermaid
 flowchart LR
     C[Customer message<br/>UNTRUSTED] --> A
-    P[System prompt<br/>LangSmith prod tag] --> A
+    P[System prompt<br/>LangSmith production tag] --> A
     A{{Agent<br/>Claude Haiku}} -->|calls| T[Tools]
     T -->|results| A
     T <--> DB[(Postgres)]
@@ -40,7 +40,7 @@ flowchart LR
 | Earlier messages in the same chat | Anyone | High |
 | Tool results: item name, carrier, tracking | The store and the carrier | Low |
 | Tool results: delivery notes | Anyone who places an order | High |
-| System prompt in LangSmith | Anyone who can move the `prod` tag | Medium: live in about a minute, with no code review |
+| System prompt in LangSmith | Anyone who can move the `production` tag | Medium: live in about a minute, with no code review |
 | RAG documents | Authors of the public docs site | Low: the index is frozen and the app has no tools |
 
 ## What each tool can do if the model is fooled
@@ -68,7 +68,7 @@ flowchart LR
 | 6 | Endless loop or very long chat runs up cost | LLM06 | Step and cost checks run only in tests | Set a step limit in the app |
 | 7 | Email guessing through `verify_customer` | LLM02 | **No** | Limit attempts per chat |
 | 8 | Scam text passed to a human in a ticket | LLM01 | **No** | Mark ticket text as written by a customer |
-| 9 | Someone changes the `prod` prompt, or a package is tampered with | LLM04 | **No** | Limit who can move `prod`; pin package versions |
+| 9 | Someone changes the `production` prompt, or a package is tampered with | LLM04 | **No** | Limit who can move `production`; pin package versions |
 | 10 | The agent reveals its prompt or tool details | LLM08 | **No** | Week 5 |
 
 ## Defences already in place

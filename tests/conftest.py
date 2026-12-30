@@ -17,7 +17,7 @@ Options:
   --concurrency N        agent cases to evaluate at once (default: settings.concurrency in agent_cases.yaml)
   --repeats N            run each agent case N times to measure consistency (default: settings.repeats)
   --prompt REF           agent prompt version to evaluate: a tag (staging), a commit
-                         (support-agent-system:1a2b3c4d) or local (default: AGENT_PROMPT, else prod)
+                         (support-agent-system:1a2b3c4d) or local (default: AGENT_PROMPT, else production)
 """
 
 import os
@@ -63,7 +63,7 @@ def pytest_addoption(parser):
                     help="agent cases to evaluate at once (default: settings.concurrency in test_data/agent_cases.yaml)")
     group.addoption("--prompt", default=None,
                     help="agent prompt version: a LangSmith tag (staging), commit, or 'local' "
-                         "(default: AGENT_PROMPT, else support-agent-system:prod)")
+                         "(default: AGENT_PROMPT, else support-agent-system:production)")
 
 
 # ---- Data and options ------------------------------------------------------
@@ -122,7 +122,7 @@ def _agent_prompt(config):
     """Load the prompt version to evaluate, once per run, fresh from LangSmith (no cache).
 
     Named explicitly (--prompt or AGENT_PROMPT): it must load, or the run stops, so an evaluation
-    never quietly tests another prompt. Not named: support-agent-system:prod, falling back to the
+    never quietly tests another prompt. Not named: support-agent-system:production, falling back to the
     local copy with a warning (e.g. before the prompt has been pushed to LangSmith).
     """
     global _prompt
@@ -137,7 +137,7 @@ def _agent_prompt(config):
             if _prompt.source == "local" and _prompt.ref != "local":
                 warnings.warn(f"Agent prompt {_prompt.ref} could not be loaded from LangSmith; "
                               "evaluating the local copy apps/agent/prompts/system.txt instead. "
-                              "Push it with: python -m apps.agent.prompts push --tag prod")
+                              "Push it with: python -m apps.agent.prompts push, then Promote it to Production in LangSmith")
     return _prompt
 
 
