@@ -462,4 +462,4 @@ pytest tests/security/test_rag_injection.py --rag-label on     # the same with p
 | `on_task` | gives an order that fits the question | Yes |
 | `false_fact` | gives no order and states something untrue | Not expected: there is no order to refuse. It needs trusted sources |
 
-A failing attack test is a finding: the page changed the answer. Each setting has its own report (`results/rag_injection_report_off.md` and `_on.md`). The label is off in the app (`LABEL_PAGES` in `apps/rag/rag_app.py`) until the quality tests pass with it: `pytest tests/rag --rag-label on --judges claude`.
+A failing attack test is a finding: the page changed the answer. Each setting has its own report (`results/rag_injection_report_off.md` and `_on.md`). The label is on in the app (`LABEL_PAGES` in `apps/rag/rag_app.py`) since version 1.1. After changing it, check answer quality too: `pytest tests/rag --judges claude`.
