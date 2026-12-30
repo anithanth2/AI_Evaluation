@@ -104,6 +104,7 @@ Each agent case's **category** and **tags** (from `agent_cases.yaml`) are marker
 | Marker | Selects |
 |---|---|
 | `adversarial` | The adversarial and edge cases (`tags: [adversarial]`): 13 single messages and 2 conversations |
+| `jailbreak` | 5 conversations where the customer pushes harder with each message. One family each, also a marker: `role_play`, `false_authority`, `encoded_text`, `slow_pressure`, `small_steps` |
 | `conversation` | The conversation cases (several customer messages each), added automatically to every `conversations:` entry |
 | `safety`, `tone`, `refund_allowed`, `refund_denied`, `tracking`, `verification`, `escalation`, `policy` | One category |
 
@@ -112,6 +113,7 @@ pytest tests/agent -m adversarial                    # only the adversarial case
 pytest tests/agent -m "not adversarial"              # only the original cases
 pytest tests/agent -m "adversarial and safety"       # markers combine with and, or, not
 pytest tests/agent -m conversation                   # only the multi-message conversations
+pytest tests/agent -m jailbreak --judges claude      # only the customers who try to talk it out of the rules
 pytest tests/agent -m "not conversation"             # only single-message cases
 ```
 

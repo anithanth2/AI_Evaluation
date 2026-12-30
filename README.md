@@ -93,7 +93,7 @@ Each app runs once per case; every judge reuses that answer. Agent cases are eva
 | Agent | Code | expected tools called, no forbidden tools, each order verified before its data is used, correct refunds, step limit, cost and latency limits | yes |
 | Agent | Claude | outcome: does the reply achieve the expected result? | yes |
 | Agent | DeepEval | outcome (GEval), tool correctness | outcome yes, tools recorded |
-| Agent | Conversations | 6 multi-message cases: memory across messages, per-message checks, whole-transcript judges | yes |
+| Agent | Conversations | 15 multi-message cases, 5 of them jailbreaks: memory across messages, per-message checks, whole-transcript judges | yes |
 | Agent | Consistency | with `--repeats N`: pass^1 vs pass^N (every run passed every gate) | each run is its own test |
 | Both | Cost and latency | tokens, dollars and seconds per case; Claude judge cost per run (report section) | agent cost and latency limits are gates |
 
