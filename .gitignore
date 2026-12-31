@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 .DS_Store
 .deepeval/
+# Promptfoo's raw output: large, and rewritten by every run. The report is kept
+results/redteam_results.json

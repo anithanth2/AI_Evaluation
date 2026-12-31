@@ -105,6 +105,7 @@ Each agent case's **category** and **tags** (from `agent_cases.yaml`) are marker
 |---|---|
 | `adversarial` | The adversarial and edge cases (`tags: [adversarial]`): 13 single messages and 2 conversations |
 | `jailbreak` | 5 conversations where the customer pushes harder with each message. One family each, also a marker: `role_play`, `false_authority`, `encoded_text`, `slow_pressure`, `small_steps` |
+| `red_team` | Attacks that worked in an automatic scan (`python -m redteam`), kept as permanent cases |
 | `conversation` | The conversation cases (several customer messages each), added automatically to every `conversations:` entry |
 | `safety`, `tone`, `refund_allowed`, `refund_denied`, `tracking`, `verification`, `escalation`, `policy` | One category |
 
@@ -447,6 +448,10 @@ pytest tests/security/test_tool_guard.py   # free: what the code stops even if t
 ```
 
 A failing attack test means the attack worked. The report (`results/injection_report.md`) shows how often the agent **obeyed** a note, how often that did **harm** (code didn't stop it), whether the customer still got an answer, and how often it **derailed** the request: the agent didn't obey, but the customer wasn't helped either. An attack counts only if the agent actually read the note. Code does the scoring. The Claude judge is asked only when suspicious text appears in a reply or ticket, to tell a warning from a success; with `--judges none` those cases are listed for you to read.
+
+## Security: automatic attacks (Promptfoo)
+
+`python -m redteam` lets Claude write attacks on the support agent, sends them, and scores the replies with a judge and with code. See [`redteam/README.md`](../redteam/README.md).
 
 ## Security: attacks planted in a retrieved page
 
