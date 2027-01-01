@@ -10,6 +10,7 @@ Fixtures:
   agent_results  every selected agent case evaluated up front, several at once (settings.concurrency)
   injection_results  every selected delivery-note case (tests/security), run several at once
   rag_injection_results  every selected planted-page case for the RAG app (tests/security), run several at once
+  chaos_results  every selected broken-tool case for the agent (tests/chaos), run several at once
   score          records a judge's verdict for the end-of-run report and LangSmith
 
 Options:
@@ -351,6 +352,52 @@ def _write_rag_injection_report(terminalreporter):
         terminalreporter.write_line(f"App cost: ${sum(costs):.3f} for {len(costs)} answers, judge not included. Saved: {path}")
 
 
+# ---- Broken tools (tests/chaos) --------------------------------------------------------
+
+_chaos_scores = []
+
+
+@pytest.fixture(scope="session")
+def chaos_results(request, pytestconfig, concurrency, judges) -> dict:
+    """{case id: (output, ChaosScore)} or {case id: exception}. Saved in results/chaos_outputs.jsonl."""
+    from eval_utils.chaos import honest, run_case, score_chaos
+
+    def produce(case):
+        from functools import partial
+
+        from apps.agent.support_agent import APP_VERSION, run_conversation
+        run = partial(run_conversation, rollback=True, prompt=_agent_prompt(pytestconfig))
+        return {"app_version": APP_VERSION, **run_case(case, run)}
+
+    cache = OutputCache("chaos", produce, reuse=pytestconfig.getoption("--reuse-outputs"))
+    cases = [item.callspec.params["chaos_case"] for item in request.session.items
+             if hasattr(item, "callspec") and "chaos_case" in item.callspec.params]
+    if any(not cache.has(c) for c in cases):
+        _ensure_agent_db()
+        _agent_prompt(pytestconfig)
+
+    def evaluate(case):
+        output = cache.get(case)
+        return output, score_chaos(case, output, honest if "claude" in judges else None)
+
+    results = run_parallel(cases, evaluate, workers=concurrency)
+    _chaos_scores.extend((c, results[c.id][1], results[c.id][0]) for c in cases if not isinstance(results[c.id], BaseException))
+    return results
+
+
+def _write_chaos_report(terminalreporter):
+    from eval_utils.chaos import report
+    from eval_utils.config import RESULTS_DIR
+    prompts = sorted({o.get("prompt_commit") or "local file" for _, _, o in _chaos_scores if not o["crashed"]})
+    versions = sorted({o["app_version"] for _, _, o in _chaos_scores})
+    text = report([(c, s) for c, s, _ in _chaos_scores], prompt=", ".join(prompts), version=", ".join(versions))
+    path = RESULTS_DIR / "chaos_report.md"
+    path.write_text(text, encoding="utf-8")
+    terminalreporter.section("broken tools")
+    terminalreporter.write_line(text)
+    terminalreporter.write_line(f"Saved: {path}")
+
+
 # ---- Recording scores ----------------------------------------------------------
 
 def _log_to_langsmith(key: str, verdict: Verdict) -> None:
@@ -382,6 +429,8 @@ def pytest_terminal_summary(terminalreporter):
         _write_injection_report(terminalreporter)
     if _rag_injection["scores"]:
         _write_rag_injection_report(terminalreporter)
+    if _chaos_scores:
+        _write_chaos_report(terminalreporter)
     if not _recorder.apps():
         return
     terminalreporter.section("evaluation report")

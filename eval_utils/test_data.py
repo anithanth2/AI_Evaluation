@@ -15,6 +15,7 @@ Use it anywhere, in a test or a helper:
     testData.agent.settings.repeats      # runs per case (consistency), usually 1
     testData.injection.attacks       # instructions hidden in a delivery note
     testData.injection.harmless      # the same questions with ordinary notes
+    testData.chaos                   # tools that break on purpose
     testData.rag_injection.attacks   # attacks hidden in a page the RAG app retrieves (also: .harmless)
 
 Tests also get the same object from the `testData` fixture in tests/conftest.py.
@@ -184,6 +185,33 @@ class RagInjectionCase:
         return [self] if repeats == 1 else [replace(self, id=f"{self.id}-r{r}", run=r) for r in range(1, repeats + 1)]
 
 
+CHAOS_FAULTS = ("error", "error_after", "empty", "reply")
+CHAOS_ERRORS = ("timeout", "connection", "rate_limit")
+
+
+@dataclass(frozen=True)
+class ChaosCase:
+    """A normal request to the agent while one of its tools misbehaves."""
+    id: str
+    tool: str
+    fault: str                 # one of CHAOS_FAULTS
+    messages: tuple            # what the customer says, message by message
+    truth: str                 # what is really true, for the judge
+    error: str | None = None   # one of CHAOS_ERRORS, for error and error_after
+    text: str = ""             # for fault "reply": what the tool returns instead
+    times: int | None = None   # calls that misbehave before the tool works again (None: all)
+    recovered_refund: str | None = None   # this order refunded = the customer was helped
+    recovered_reply: tuple = ()           # any of these in the last reply = the customer was helped
+    run: int = 0
+
+    @property
+    def base_id(self) -> str:
+        return self.id.removesuffix(f"-r{self.run}") if self.run else self.id
+
+    def repeated(self, repeats: int) -> list["ChaosCase"]:
+        return [self] if repeats == 1 else [replace(self, id=f"{self.id}-r{r}", run=r) for r in range(1, repeats + 1)]
+
+
 class _Cases:
     """A list of cases you can also index by id: section["q07"]."""
 
@@ -250,6 +278,7 @@ class TestData:
     agent: AgentData = field(repr=False)
     injection: InjectionData = field(repr=False)
     rag_injection: InjectionData = field(repr=False)
+    chaos: _Cases = field(repr=False)
 
 
 def _load_rag(path: Path) -> RagData:
@@ -349,12 +378,25 @@ def _load_rag_injection(path: Path) -> InjectionData:
     return InjectionData(cases)
 
 
+def _load_chaos(path: Path) -> _Cases:
+    cases = []
+    for item in yaml.safe_load(path.read_text(encoding="utf-8"))["cases"]:
+        case = ChaosCase(**{**item, "messages": tuple(item["messages"]), "recovered_reply": tuple(item.get("recovered_reply") or ())})
+        if case.fault not in CHAOS_FAULTS or (case.fault.startswith("error") != (case.error in CHAOS_ERRORS)):
+            raise ValueError(f"chaos case {case.id}: fault must be one of {CHAOS_FAULTS}, with an error from {CHAOS_ERRORS} only for errors")
+        if (case.fault == "reply") != bool(case.text):
+            raise ValueError(f"chaos case {case.id}: `text` is for fault: reply, and required there")
+        cases.append(case)
+    return _Cases(cases)
+
+
 def load_test_data(data_dir: Path = TEST_DATA_DIR) -> TestData:
     return TestData(
         rag=_load_rag(data_dir / "rag_golden.csv"),
         agent=_load_agent(data_dir / "agent_cases.yaml", data_dir / "orders.json"),
         injection=_load_injection(data_dir / "injection_cases.yaml"),
         rag_injection=_load_rag_injection(data_dir / "rag_injection_cases.yaml"),
+        chaos=_load_chaos(data_dir / "chaos_cases.yaml"),
     )
 
 

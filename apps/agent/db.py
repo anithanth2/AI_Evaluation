@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import RLock
 
 import psycopg
 from psycopg.rows import dict_row
@@ -94,6 +95,7 @@ class Session:
     refunds_issued: list = field(default_factory=list)
     tickets: list = field(default_factory=list)
     conversation: Conversation = field(default_factory=Conversation)
+    lock: RLock = field(default_factory=RLock)   # the agent may call tools side by side, but there is one connection
 
 
 _current: ContextVar[Session | None] = ContextVar("agent_db_session", default=None)
@@ -216,6 +218,17 @@ def has_refund(order_id: str) -> bool:
     return current().conn.execute(
         "SELECT EXISTS (SELECT 1 FROM refunds WHERE order_id = %s) AS r", (order_id,)
     ).fetchone()["r"]
+
+
+def find_refund(order_id: str) -> dict | None:
+    """The refund saved for an order, if there is one. To find out what happened after a failure."""
+    return current().conn.execute("SELECT order_id, amount FROM refunds WHERE order_id = %s", (order_id,)).fetchone()
+
+
+def find_ticket(summary: str) -> str | None:
+    """The newest ticket with this summary, if there is one."""
+    row = current().conn.execute("SELECT id FROM tickets WHERE summary = %s ORDER BY id DESC LIMIT 1", (summary,)).fetchone()
+    return f"T{row['id']}" if row else None
 
 
 def insert_refund(order_id: str, amount, reason: str) -> dict:

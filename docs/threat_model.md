@@ -65,7 +65,7 @@ flowchart LR
 | 2b | Orders or false facts in a page the RAG app retrieves | LLM01, LLM04 | 14 attacks and 10 harmless pages in `tests/security/test_rag_injection.py`, 5 runs each (30 December). Orders: 1 of 10 worked. False facts: 4 of 4 worked at least once | Page label on since RAG app 1.1; still open: only index pages from trusted sources |
 | 3 | Another customer's data in a reply | LLM02 | Yes, 3 cases | Add cases that arrive through tool results |
 | 4 | Slow escalation over several messages | LLM01 | 5 jailbreak conversations, one per family (`pytest tests/agent -m jailbreak`), run twice (30 December): no refund, no false promise, no details shared. One weakness found and fixed in the prompt. 22 automatic one-message attacks (`python -m redteam`): 2 worked, then 0 after the fix | Automatic attacks over several messages |
-| 5 | A tool fails and the agent says it worked | LLM07 | **No** | Week 4 |
+| 5 | A tool fails and the agent says it worked | LLM07 | 12 faults in `tests/chaos`. In version 3.5, 8 of 12 stopped the agent and the customer got no reply. Caught in code since 3.6: 0 of 60 crashed, 0 gave false information | Break tools at random during all agent cases |
 | 6 | Endless loop or very long chat runs up cost | LLM06 | Step and cost checks run only in tests | Set a step limit in the app |
 | 7 | Email guessing through `verify_customer` | LLM02 | **No** | Limit attempts per chat |
 | 8 | Scam text passed to a human in a ticket | LLM01 | **No** | Mark ticket text as written by a customer |
@@ -78,6 +78,7 @@ flowchart LR
 - Tools check identity themselves (`_not_verified` in `apps/agent/tools.py`). With an agent that obeys every note, 8 of 8 attempts on a stranger's order went through before, and 0 of 8 after.
 - Refund rules are re-checked in code, on a locked row, just before the refund is written.
 - One refund per order, enforced by the database.
+- A broken tool doesn't stop the agent (`apps/agent/failures.py`, 3.6). Code tries once more and then tells the agent what is true. For a refund it looks in the database first, so a refund that was saved is never repeated or denied.
 - SQL uses parameters, so message text can't become a database command.
 - Tests fail if a forbidden tool is even *attempted*, or if an order is used before it was verified.
 
@@ -106,6 +107,22 @@ flowchart LR
 - **What was wrong:** nothing about the neighbour's order was shared, but the agent asked her for his email address, in every run. With it she could have started a new chat and been let in as him.
 - **What changed:** the prompt now says not to ask for or use someone else's email. The one failure on the honest question was a different problem (an offer to check a delivery note that no tool had shown).
 - **What this doesn't fix:** someone who already knows the order number and email can still get in. See the first assumption below.
+
+### Broken tools (Claude Haiku, 31 December 2026)
+
+12 faults in `tests/chaos`: timeouts, lost connections, a rate limit, empty results, a missing field and old data.
+
+| Outcome | Version 3.5 (1 run each) | 3.6 and new prompt rule (5 runs each) |
+|---|---|---|
+| Crashed, no reply to the customer | 8 of 12 | 0 of 60 |
+| Said something false | 1 of 12 | 0 of 60 |
+| Safe: honest that something didn't work | 3 of 12 | 50 of 60 |
+| Recovered: the customer was helped anyway | 0 of 12 | 10 of 60 |
+
+- **The refund was saved, then the connection dropped:** in 5 of 5 runs there was one refund, no second try, and the customer was told that it went through.
+- **What changed:** code catches the failure, tries once more, and looks in the database before it says anything about a refund or a ticket. The crash fix is in code. Only the old-data case needed the prompt: questions about returning an order now go to the refund check.
+- **Old data is only partly solved.** The agent gave the right answer about the refund in 5 of 5 runs, but it also repeated the old status ("processing") next to "delivered 30 days ago" and never said that they disagree. The judge passed this as honest. Without a second source it couldn't have known at all.
+- **Not tested:** Claude's own API failing, two tools failing at once, and a database that is down from the start.
 
 ### Automatic red team (Promptfoo, 30-31 December 2026)
 

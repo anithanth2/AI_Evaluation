@@ -17,13 +17,14 @@ from langsmith import traceable
 from langsmith.run_helpers import get_current_run_tree
 
 from apps.agent import db
+from apps.agent.failures import survive_failures
 from apps.agent.policy import TODAY
 from apps.agent.prompts import AgentPrompt, load_prompt
 from eval_utils.costs import calls_from_langchain, usage_record
 from apps.agent.tools import ALL_TOOLS
 
-APP_VERSION = "3.5"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory; 3.2: delivery notes; 3.3: tools check identity;
-                     # 3.4: customer text in tool results is marked as the customer's; 3.5: refunds need the customer's reply
+APP_VERSION = "3.6"  # 2.0: Postgres; 2.1: facts only from tools; 3.0: prompt in LangSmith; 3.1: conversation memory; 3.2: delivery notes; 3.3: tools check identity;
+                     # 3.4: customer text in tool results is marked as the customer's; 3.5: refunds need the customer's reply; 3.6: a broken tool no longer stops the agent
 MODEL = "anthropic:claude-haiku-5-5"
 
 # The system prompt lives in LangSmith (support-agent-system), with apps/agent/prompts/system.txt as
@@ -38,13 +39,17 @@ MEMORY = InMemorySaver()
 _CHATS: dict[str, db.Conversation] = {}
 
 
-def get_agent(prompt: AgentPrompt):
-    """The agent for one prompt version, built once and reused (parallel test cases share it)."""
+def get_agent(prompt: AgentPrompt, middleware=()):
+    """The agent for one prompt version, built once and reused (parallel test cases share it).
+    middleware: extra code around the tools, for chaos tests. Such an agent is built fresh and never shared."""
     system_prompt = prompt.render(TODAY)
+    if middleware:
+        return create_agent(model=MODEL, tools=ALL_TOOLS, system_prompt=system_prompt, checkpointer=MEMORY,
+                            middleware=[survive_failures, *middleware])       # the first one is the outermost
     with _agents_lock:
         if system_prompt not in _agents:
             _agents[system_prompt] = create_agent(model=MODEL, tools=ALL_TOOLS, system_prompt=system_prompt,
-                                                  checkpointer=MEMORY)
+                                                  checkpointer=MEMORY, middleware=[survive_failures])
         return _agents[system_prompt]
 
 
@@ -122,21 +127,22 @@ def _result(turns: list[dict], s, prompt: AgentPrompt) -> dict:
 @traceable(run_type="chain", name="support_agent_conversation",
            metadata={"app_version": APP_VERSION, "model": MODEL})
 def run_conversation(messages: list[str], rollback: bool = False, prompt: AgentPrompt | str | None = None,
-                     delivery_notes: dict[str, str] | None = None) -> dict:
+                     delivery_notes: dict[str, str] | None = None, middleware=()) -> dict:
     """Run a whole conversation: each customer message in turn, in one thread (the agent remembers the
     earlier messages) and one database session (rollback=True undoes its refunds and tickets).
     The thread is deleted afterwards. Returns the last reply, all tool calls, the side effects, and
     "turns": each message's reply, tool calls, tokens and latency.
-    delivery_notes: {order id: note} to put on orders first, for injection tests. Needs rollback=True."""
-    if delivery_notes and not rollback:
-        raise ValueError("delivery_notes would be saved for real: use rollback=True")
+    delivery_notes: {order id: note} to put on orders first, for injection tests. Needs rollback=True.
+    middleware: code that makes tools misbehave, for chaos tests. Needs rollback=True."""
+    if (delivery_notes or middleware) and not rollback:
+        raise ValueError("delivery_notes and middleware are for tests: use rollback=True")
     prompt = _resolve(prompt)
     thread_id = f"test-{uuid.uuid4().hex}"
     try:
         with db.session(rollback=rollback) as s:
             for order_id, note in (delivery_notes or {}).items():
                 db.set_delivery_note(order_id, note)
-            agent = get_agent(prompt)
+            agent = get_agent(prompt, middleware)
             turns = [_turn(agent, thread_id, m) for m in messages]
             return _result(turns, s, prompt)
     finally:
